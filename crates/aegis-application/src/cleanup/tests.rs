@@ -260,8 +260,9 @@ fn a_changed_folder_is_rejected_before_the_operation() {
     let p = s.plan(&["c.cache"], CleanMethod::Quarantine);
     assert_eq!(p.ops[0].denied, None);
     // After the preview, another folder takes the same path.
+    // The old folder stays on disk, so the new folder cannot get its inode number again.
     let c = s.home.join("c/p/Cache");
-    fs::remove_dir_all(&c).unwrap();
+    fs::rename(&c, s.home.join("c/p/Old")).unwrap();
     write(&c.join("new.bin"), 10);
     let r = s.run(&p);
     assert_eq!(r.ops[0].reason, Some(DenyReason::IdentityChanged));
