@@ -81,7 +81,7 @@ impl Default for ScanOptions {
 /// Valida y normaliza las raices: existen, son directorios, absolutas y sin solaparse.
 pub fn validate_roots(roots: &[PathBuf]) -> Result<Vec<PathBuf>, AegisError> {
     if roots.is_empty() {
-        return Err(AegisError::Denied("sin raices que analizar".into()));
+        return Err(AegisError::Denied("no roots to scan".into()));
     }
     let mut out = Vec::new();
     for r in roots {
@@ -89,7 +89,7 @@ pub fn validate_roots(roots: &[PathBuf]) -> Result<Vec<PathBuf>, AegisError> {
             .map_err(|e| AegisError::Io(format!("{}: {e}", r.display())))?;
         if !c.is_dir() {
             return Err(AegisError::Denied(format!(
-                "{} no es un directorio",
+                "{} is not a directory",
                 c.display()
             )));
         }
@@ -104,7 +104,7 @@ pub fn validate_roots(roots: &[PathBuf]) -> Result<Vec<PathBuf>, AegisError> {
             .any(|(j, b)| i != j && a.starts_with(b))
         {
             return Err(AegisError::Denied(format!(
-                "raiz anidada en otra: {}",
+                "root is inside another root: {}",
                 a.display()
             )));
         }

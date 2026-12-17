@@ -104,7 +104,7 @@ impl Platform for NativePlatform {
     fn user_data_dir(&self) -> Result<PathBuf, AegisError> {
         dirs::data_dir()
             .map(|d| d.join("Aegis"))
-            .ok_or_else(|| AegisError::Io("sin directorio de datos de usuario".into()))
+            .ok_or_else(|| AegisError::Io("no user data directory".into()))
     }
 }
 
