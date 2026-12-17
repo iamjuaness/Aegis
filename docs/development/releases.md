@@ -16,7 +16,7 @@ git commit -am "chore(release): v0.2.0-beta.1" && git push -u origin HEAD
 git switch develop && git pull
 git tag v0.2.0-beta.1 && git push origin v0.2.0-beta.1   # dispara release.yml
 ```
-Genera: instalador NSIS + zip portable (Windows), AppImage + deb (Linux), `.sig` y `latest.json`.
+Genera: instalador NSIS + zip portable (Windows), AppImage + deb + rpm (Linux), `.sig` y `latest.json`.
 
 ## Configuracion unica en GitHub
 1. Secret `TAURI_SIGNING_PRIVATE_KEY`: contenido de `~/.tauri/aegis.key`. (Si la clave tiene password: `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.)

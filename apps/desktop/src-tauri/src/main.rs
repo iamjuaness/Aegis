@@ -3,7 +3,7 @@
 use aegis_analyzer::{Metric, Page, Query, Row, Stats, Tree, TreeBuilder, TreemapNode};
 use aegis_application::{
     cleanup::{self, CleanMethod, Context, OpStatus, Plan},
-    insights, intelligence, providers, schedule,
+    insights, intelligence, logging, providers, schedule,
 };
 use aegis_core::JobStatus;
 use aegis_platform::{NativePlatform, OsInfo, Platform, VolumeInfo};
@@ -205,6 +205,7 @@ fn begin_scan(
             let _ = db.finish_scan(id, status, &payload.to_string());
         }
         *app.state::<ActiveScan>().0.lock().unwrap() = None;
+        logging::info(&format!("scan {id} {status:?}: {label}"));
         let _ = app.emit("aegis://scan-done", (id, format!("{status:?}"), payload));
         if let Some(f) = then {
             f(&app, status);
@@ -441,6 +442,17 @@ fn run_plan(app: &AppHandle, p: Plan, roots: Vec<PathBuf>) {
         }
     }
     app.state::<Cleaning>().0.store(false, Ordering::SeqCst);
+    logging::info(&format!(
+        "cleanup plan {}: {} files, {} bytes, {} failed{}",
+        result.plan,
+        result.files,
+        result.bytes,
+        result.failed,
+        result
+            .error
+            .as_deref()
+            .map_or(String::new(), |e| format!(", error: {e}"))
+    ));
     let _ = app.emit("aegis://cleanup-done", &result);
 }
 
@@ -552,6 +564,12 @@ fn duplicates_cancel(stop: State<DupStop>) {
 }
 
 /// Shows a file in the file manager of the OS. Only for a file that exists.
+/// Path of the log file, for the Settings view.
+#[tauri::command]
+fn log_path() -> Option<PathBuf> {
+    logging::path()
+}
+
 #[tauri::command]
 fn reveal_path(path: PathBuf) -> Result<(), String> {
     let md = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
@@ -744,6 +762,7 @@ fn scheduled_tick(app: &AppHandle) {
             scheduled_cleanup(app, &rules);
         }
     });
+    logging::info("scheduled cleanup is due");
     // A failed start (a scan is running) leaves the run due: the next tick tries again.
     if begin_scan(app, roots, Some(then)).is_ok() {
         if let Ok(d) = db.lock() {
@@ -820,6 +839,8 @@ fn main() {
         .setup(|app| {
             let dir = NativePlatform.user_data_dir()?;
             std::fs::create_dir_all(&dir)?;
+            logging::init(&dir.join("logs"));
+            logging::info(&format!("start {}", env!("CARGO_PKG_VERSION")));
             app.manage(Mutex::new(Storage::open(&dir.join("aegis.db"))?));
             let h = app.handle().clone();
             std::thread::spawn(move || maintain(h));
@@ -862,6 +883,7 @@ fn main() {
             insights_alerts,
             schedule_get,
             schedule_set,
+            log_path,
             reveal_path
         ])
         .run(tauri::generate_context!())

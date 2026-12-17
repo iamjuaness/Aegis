@@ -266,6 +266,7 @@ const en = {
     install: "Install and restart",
     retention: "Keep quarantined files for",
     days: (n: number) => `${n} days`,
+    logs: "Open the log file",
   },
   status: {
     checkFailed: (e: string) => `Could not check for updates: ${e}`,
@@ -538,6 +539,7 @@ const es: typeof en = {
     install: "Instalar y reiniciar",
     retention: "Conservar los archivos en cuarentena durante",
     days: (n) => `${n} días`,
+    logs: "Abrir el archivo de registro",
   },
   status: {
     checkFailed: (e) => `No se pudo buscar actualizaciones: ${e}`,
