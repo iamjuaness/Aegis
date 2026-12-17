@@ -245,6 +245,7 @@ export const ipc = {
   alerts: (root: string) => invoke<Alert[]>("insights_alerts", { root }),
   schedule: () => invoke<Schedule>("schedule_get"),
   setSchedule: (config: ScheduleConfig) => invoke<void>("schedule_set", { config }),
+  logPath: () => invoke<string | null>("log_path"),
   reveal: (path: string) => invoke<void>("reveal_path", { path }),
 };
 

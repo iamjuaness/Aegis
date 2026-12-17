@@ -55,6 +55,9 @@ export function Settings() {
           </select>
         </label>
       </p>
+      <p>
+        <button onClick={() => ipc.logPath().then((p) => (p ? ipc.reveal(p) : undefined))}>{s.logs}</button>
+      </p>
       {update && (
         <p>
           {s.newVersion(update.version)} <button onClick={install}>{s.install}</button>
