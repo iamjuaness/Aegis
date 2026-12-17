@@ -142,8 +142,12 @@ fn a_large_old_file_needs_review_and_is_never_recommended() {
     let h = home("old");
     let big = h.home.join("Documents/big.bin");
     fs::create_dir_all(big.parent().unwrap()).unwrap();
-    let f = fs::File::create(&big).unwrap();
-    f.set_len(OLD_FILE_MIN_BYTES).unwrap();
+    let mut f = fs::File::create(&big).unwrap();
+    // Real data: a sparse file (set_len) has no allocated size on Linux.
+    let chunk = vec![1u8; 1 << 20];
+    for _ in 0..(OLD_FILE_MIN_BYTES >> 20) {
+        std::io::Write::write_all(&mut f, &chunk).unwrap();
+    }
     f.set_modified(SystemTime::now() - Duration::from_secs(400 * DAY))
         .unwrap();
     drop(f);
