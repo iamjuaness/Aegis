@@ -229,6 +229,29 @@ pub fn quarantine_contents(dir: &Path, op_dir: &Path, manifest: &Manifest) -> io
     Ok(out)
 }
 
+/// Moves `item` itself (a file or a folder) to `op_dir/payload/<name>`. A restore moves it back
+/// into its parent folder. The manifest is written before the move.
+pub fn quarantine_item(item: &Path, op_dir: &Path, manifest: &Manifest) -> io::Result<Outcome> {
+    let name = item
+        .file_name()
+        .ok_or_else(|| io::Error::other("the item has no name"))?;
+    fs::create_dir(op_dir)?;
+    let payload = op_dir.join(PAYLOAD);
+    fs::create_dir(&payload)?;
+    let json = serde_json::to_vec_pretty(manifest).map_err(io::Error::other)?;
+    fs::write(op_dir.join(MANIFEST), json)?;
+    let mut out = Outcome::default();
+    move_tree(item, &payload.join(name), &mut out);
+    Ok(out)
+}
+
+/// Deletes `item` itself (a file or a folder) for good. Items in use stay and are reported.
+pub fn delete_item(item: &Path) -> Outcome {
+    let mut out = Outcome::default();
+    remove_tree(item, &mut out);
+    out
+}
+
 pub fn read_manifest(op_dir: &Path) -> io::Result<Manifest> {
     serde_json::from_slice(&fs::read(op_dir.join(MANIFEST))?).map_err(io::Error::other)
 }

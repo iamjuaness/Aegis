@@ -82,6 +82,8 @@ struct Node {
     present: bool,
     /// File with more than one hard link.
     shared: bool,
+    /// Last write time, seconds since the Unix epoch. 0 when unknown.
+    modified: u32,
 }
 
 impl Node {
@@ -99,6 +101,7 @@ impl Node {
         kind: EntryKind::Dir,
         present: false,
         shared: false,
+        modified: 0,
     };
 }
 
@@ -144,6 +147,7 @@ impl TreeBuilder {
             kind: e.kind,
             present: true,
             shared: e.shared,
+            modified: e.modified,
             ..Node::EMPTY
         };
         self.names.push_str(&name);
@@ -383,6 +387,25 @@ impl Tree {
 
     pub fn node(&self, id: u32) -> Option<Row> {
         self.get(id).map(|_| self.row(id, None))
+    }
+
+    /// Last write time of the entry in seconds since the Unix epoch. 0 when unknown.
+    pub fn modified(&self, id: u32) -> u32 {
+        self.get(id).map_or(0, |n| n.modified)
+    }
+
+    /// Kind, allocated bytes and file count of the entry, without a copy of its name.
+    pub fn brief(&self, id: u32) -> Option<(EntryKind, u64, u32)> {
+        self.get(id).map(|n| (n.kind, n.allocated, n.files))
+    }
+
+    /// Children of `id` with their names.
+    pub fn children(&self, id: u32) -> impl Iterator<Item = (u32, &str)> + '_ {
+        self.get(id)
+            .map(|n| self.kids(n))
+            .unwrap_or_default()
+            .iter()
+            .map(move |&k| (k, self.name(&self.nodes[k as usize])))
     }
 
     /// All present ids below `id` (not `id` itself).

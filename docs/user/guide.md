@@ -40,6 +40,15 @@ A direct deletion or a tool command cannot be undone. Aegis asks for an explicit
 ## Tools
 **Tools** shows the recycle bin, the Docker build cache and duplicate files. Aegis never deletes duplicates. You keep one copy and remove the others yourself.
 
+## Projects, downloads and old files
+**Recommendations** also lists items in your own folders. Aegis finds them in the scan. It shows how long nobody changed each item.
+
+- **Build and dependency folders** of projects, for example `target`, `node_modules`, `.venv`, `dist`. Aegis lists a folder only when the project file is next to it, for example `Cargo.toml` or `package.json`. The project tools create these folders again.
+- **Old downloads.** Items in your Downloads folder that nobody changed for 60 days.
+- **Large old files.** Files of 100 MB or more that nobody changed for 180 days. Aegis never selects them for you. Review each one.
+
+Hidden folders, `AppData` and cloud folders (OneDrive, Dropbox, Google Drive) stay out. Select the items, then review the plan. Quarantine moves the whole item and you can restore it. Delete for good works only for build and dependency folders.
+
 ## Deep clean (Windows)
 **Tools** has a deep clean for six Windows system folders: system temporary files, the Windows Update download cache, the Delivery Optimization cache, error reports, component logs and crash dumps. Windows creates this data again when it needs it.
 

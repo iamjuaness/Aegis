@@ -36,6 +36,8 @@ pub struct Entry {
     pub identity: Option<FileIdentity>,
     /// File with more than one hard link. Deleting this path does not free its space.
     pub shared: bool,
+    /// Last write time in seconds since the Unix epoch. 0 when unknown.
+    pub modified: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -155,6 +157,13 @@ fn identity_of(_: &std::fs::Metadata) -> Option<FileIdentity> {
     None
 }
 
+fn modified_secs(md: &std::fs::Metadata) -> u32 {
+    md.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs().min(u32::MAX as u64) as u32)
+}
+
 #[cfg(unix)]
 fn is_shared(md: &std::fs::Metadata) -> bool {
     md.is_file() && std::os::unix::fs::MetadataExt::nlink(md) > 1
@@ -259,6 +268,7 @@ fn walk_dir(q: &Queue, tx: &std::sync::mpsc::SyncSender<Msg>, job: &Job, one_fs:
             allocated_size: alloc,
             identity: identity_of(&md),
             shared: is_shared(&md),
+            modified: modified_secs(&md),
         };
         if tx.send(Msg::Entry(e)).is_err() {
             return; // consumidor termino
@@ -309,6 +319,7 @@ pub fn scan(
             allocated_size: 0,
             identity: identity_of(&md),
             shared: false,
+            modified: modified_secs(&md),
         });
         q.pending.fetch_add(1, Relaxed);
         q.stack.lock().unwrap().push(Job {

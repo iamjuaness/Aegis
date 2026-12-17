@@ -176,37 +176,50 @@ pub fn validate(
     };
     // The location must be a real folder, and its canonical path must be the same path: a
     // link anywhere in the path changes the canonical form.
-    if is_link_like(&md) || !md.is_dir() {
+    let deep = rule.starts_with(crate::deep::PREFIX);
+    // A deep item can be a file. Its path must still hold no link.
+    if is_link_like(&md) || !(md.is_dir() || deep && md.is_file()) {
         return denied(DenyReason::LinkInPath);
     }
     match std::fs::canonicalize(target) {
         Ok(c) if ctx.env.same(&c, target) => {}
         _ => return denied(DenyReason::LinkInPath),
     }
-    let m = Matcher::new(cat, &ctx.env, &ctx.apps);
-    let Some(r) = m.classify(target) else {
-        return denied(DenyReason::Unknown);
-    };
-    if r.kind == Kind::Protected {
-        return denied(DenyReason::Protected);
-    }
-    if r.id != rule || r.version != rule_version {
-        return denied(DenyReason::RuleChanged);
-    }
-    if !matches!(r.safety, SafetyClass::Safe | SafetyClass::Conditional) {
-        return denied(DenyReason::NotCleanable);
-    }
-    let method_ok = match method {
-        CleanMethod::Quarantine => r.method != Method::None,
-        CleanMethod::Delete => r.method == Method::DirectDelete,
-        CleanMethod::Command => !r.command.is_empty(),
-    };
-    if !method_ok {
-        return denied(DenyReason::MethodNotAllowed);
-    }
-    let running = |a: &str| ctx.apps.iter().any(|s| s.id == a && s.running);
-    if r.close_app && r.app.as_deref().is_some_and(running) {
-        return denied(DenyReason::AppRunning);
+    if deep {
+        if method == CleanMethod::Command {
+            return denied(DenyReason::MethodNotAllowed);
+        }
+        let delete = method == CleanMethod::Delete;
+        if let Err(r) = crate::deep::check(&ctx.env, target, rule, rule_version, delete, now_secs())
+        {
+            return denied(r);
+        }
+    } else {
+        let m = Matcher::new(cat, &ctx.env, &ctx.apps);
+        let Some(r) = m.classify(target) else {
+            return denied(DenyReason::Unknown);
+        };
+        if r.kind == Kind::Protected {
+            return denied(DenyReason::Protected);
+        }
+        if r.id != rule || r.version != rule_version {
+            return denied(DenyReason::RuleChanged);
+        }
+        if !matches!(r.safety, SafetyClass::Safe | SafetyClass::Conditional) {
+            return denied(DenyReason::NotCleanable);
+        }
+        let method_ok = match method {
+            CleanMethod::Quarantine => r.method != Method::None,
+            CleanMethod::Delete => r.method == Method::DirectDelete,
+            CleanMethod::Command => !r.command.is_empty(),
+        };
+        if !method_ok {
+            return denied(DenyReason::MethodNotAllowed);
+        }
+        let running = |a: &str| ctx.apps.iter().any(|s| s.id == a && s.running);
+        if r.close_app && r.app.as_deref().is_some_and(running) {
+            return denied(DenyReason::AppRunning);
+        }
     }
     let Ok(now) = NativePlatform.file_identity(target) else {
         return denied(DenyReason::Missing);
@@ -319,6 +332,7 @@ pub fn execute(
     let mut results = Vec::new();
     for op in &plan.ops {
         let method = op.method;
+        let deep = op.rule.starts_with(crate::deep::PREFIX);
         let id = match lock(db).start_operation(
             plan.id,
             &op.rule,
@@ -359,6 +373,7 @@ pub fn execute(
             Ok(_) => {
                 let run = match method {
                     CleanMethod::Command => run_tool(cat, &op.rule, &op.target),
+                    CleanMethod::Delete if deep => Ok(aegis_cleaner::delete_item(&op.target)),
                     CleanMethod::Delete => aegis_cleaner::delete_contents(&op.target),
                     CleanMethod::Quarantine => {
                         let dir = ctx.quarantine.join(format!("op-{id}"));
@@ -373,7 +388,11 @@ pub fn execute(
                             created: now_secs(),
                         };
                         res.quarantine = Some(dir.clone());
-                        aegis_cleaner::quarantine_contents(&op.target, &dir, &m)
+                        if deep {
+                            aegis_cleaner::quarantine_item(&op.target, &dir, &m)
+                        } else {
+                            aegis_cleaner::quarantine_contents(&op.target, &dir, &m)
+                        }
                     }
                 };
                 match run {
@@ -528,7 +547,15 @@ pub fn restore(ctx: &Context, db: &Mutex<Storage>, id: i64) -> Result<Outcome, S
     if hard_guard(&origin, home, &ctx.keep).is_some() || !no_link_on_path(&ctx.env, &origin) {
         return Err("the original location is not safe".into());
     }
-    let out = aegis_cleaner::restore(&dir, &origin).map_err(|e| e.to_string())?;
+    // A deep item was moved as a whole: it goes back into its parent folder.
+    let dest = if row.rule.starts_with(crate::deep::PREFIX) {
+        origin
+            .parent()
+            .ok_or("the original location has no parent")?
+    } else {
+        &origin
+    };
+    let out = aegis_cleaner::restore(&dir, dest).map_err(|e| e.to_string())?;
     let db = lock(db);
     if !dir.exists() {
         let _ = db.mark_restored(id, out.files, out.bytes);

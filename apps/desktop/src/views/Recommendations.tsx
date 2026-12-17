@@ -17,6 +17,8 @@ const SAFETY_COLOR: Record<Safety, string> = {
 };
 
 const cleanable = (x: Finding) => x.safety === "Safe" || x.safety === "Conditional";
+// Deep findings (old files) need a review, but the user can still select them.
+const selectable = (x: Finding) => cleanable(x) || (x.safety === "Review" && x.rule.startsWith("deep."));
 
 /** Explainable recommendations for the last scan, and the start of a cleanup plan. */
 export function Recommendations() {
@@ -39,7 +41,7 @@ export function Recommendations() {
       .then((x) => {
         setReport(x);
         setError(false);
-        const ok = new Set(x.findings.filter(cleanable).map((f) => f.node));
+        const ok = new Set(x.findings.filter(selectable).map((f) => f.node));
         setSel((s) =>
           s ? new Set([...s].filter((n) => ok.has(n))) : new Set(x.findings.filter((f) => f.recommended).map((f) => f.node)),
         );
@@ -135,7 +137,7 @@ export function Recommendations() {
               <p className="muted">{r.none}</p>
             ) : (
               items.map((x) => (
-                <Item key={x.node} f={x} checked={cleanable(x) ? !!sel?.has(x.node) : undefined} onToggle={() => toggle(x.node)} />
+                <Item key={x.node} f={x} checked={selectable(x) ? !!sel?.has(x.node) : undefined} onToggle={() => toggle(x.node)} />
               ))
             )}
           </section>
@@ -227,5 +229,9 @@ function evidenceText(e: Evidence, ev: ReturnType<typeof useT>["t"]["recs"]["ev"
       return ev.running(e.app);
     case "hard_links":
       return ev.hardLinks(b(e.bytes));
+    case "idle":
+      return ev.idle(e.days);
+    case "project":
+      return ev.project(e.marker);
   }
 }
