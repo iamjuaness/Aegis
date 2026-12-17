@@ -17,4 +17,5 @@ serde_json = "1"
 aegis-platform.workspace = true
 aegis-storage.workspace = true
 aegis-scanner.workspace = true
+aegis-analyzer.workspace = true
 tauri-plugin-dialog = "2"

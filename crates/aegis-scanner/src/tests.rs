@@ -169,3 +169,22 @@ fn validates_roots() {
         1
     );
 }
+
+#[test]
+fn ids_are_dense_and_parents_come_first() {
+    let t = Tree::new("ids");
+    std::fs::create_dir_all(t.0.join("a/b")).unwrap();
+    std::fs::write(t.0.join("a/b/z"), "x").unwrap();
+    let (_, mut entries) = run(&t.0, &ScanOptions::default(), &AtomicBool::new(false));
+    entries.sort_by_key(|e| e.id);
+    for (i, e) in entries.iter().enumerate() {
+        assert_eq!(e.id as usize, i);
+        match e.parent {
+            None => assert_eq!(e.depth, 0),
+            Some(p) => {
+                assert!(p < e.id);
+                assert_eq!(e.path.parent().unwrap(), entries[p as usize].path);
+            }
+        }
+    }
+}

@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed},
         mpsc::sync_channel,
         Condvar, Mutex,
     },
@@ -23,6 +23,10 @@ pub enum EntryKind {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Entry {
+    /// Dense id in discovery order. A parent always has a lower id than its children.
+    pub id: u32,
+    /// Id of the parent directory. Roots have no parent.
+    pub parent: Option<u32>,
     pub path: PathBuf,
     pub kind: EntryKind,
     pub depth: u32,
@@ -119,6 +123,8 @@ enum Msg {
 }
 
 struct Job {
+    /// Entry id of this directory.
+    id: u32,
     path: PathBuf,
     depth: u32,
     /// Volumen de la raiz (solo Unix); 0 = no comprobar.
@@ -152,6 +158,8 @@ struct Queue {
     cv: Condvar,
     /// Directorios encolados o en proceso; 0 = recorrido terminado.
     pending: AtomicUsize,
+    /// Next entry id.
+    next_id: AtomicU32,
 }
 
 fn worker(q: &Queue, tx: std::sync::mpsc::SyncSender<Msg>, cancel: &AtomicBool, one_fs: bool) {
@@ -207,6 +215,7 @@ fn walk_dir(q: &Queue, tx: &std::sync::mpsc::SyncSender<Msg>, job: &Job, one_fs:
             }
         };
         let depth = job.depth + 1;
+        let id = q.next_id.fetch_add(1, Relaxed);
         let (kind, logical, alloc) = if is_link_like(&md) {
             let _ = tx.send(Msg::Skipped);
             (EntryKind::Link, 0, 0)
@@ -217,6 +226,7 @@ fn walk_dir(q: &Queue, tx: &std::sync::mpsc::SyncSender<Msg>, job: &Job, one_fs:
             }
             q.pending.fetch_add(1, Relaxed);
             q.stack.lock().unwrap().push(Job {
+                id,
                 path: path.clone(),
                 depth,
                 dev: job.dev,
@@ -227,6 +237,8 @@ fn walk_dir(q: &Queue, tx: &std::sync::mpsc::SyncSender<Msg>, job: &Job, one_fs:
             (EntryKind::File, md.len(), allocated_size(&path, &md))
         };
         let e = Entry {
+            id,
+            parent: Some(job.id),
             path,
             kind,
             depth,
@@ -266,12 +278,16 @@ pub fn scan(
         stack: Mutex::new(Vec::new()),
         cv: Condvar::new(),
         pending: AtomicUsize::new(0),
+        next_id: AtomicU32::new(0),
     };
     let mut root_entries = Vec::new();
     for r in &roots {
         let md = std::fs::symlink_metadata(r)
             .map_err(|e| AegisError::Io(format!("{}: {e}", r.display())))?;
+        let id = q.next_id.fetch_add(1, Relaxed);
         root_entries.push(Entry {
+            id,
+            parent: None,
             path: r.clone(),
             kind: EntryKind::Dir,
             depth: 0,
@@ -281,6 +297,7 @@ pub fn scan(
         });
         q.pending.fetch_add(1, Relaxed);
         q.stack.lock().unwrap().push(Job {
+            id,
             path: r.clone(),
             depth: 0,
             dev: dev_of(&md),

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*", "apps/desktop/src-tauri"]
 
 [workspace.package]
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 edition = "2021"
 license = "MIT"
 rust-version = "1.80"
@@ -16,6 +16,7 @@ aegis-security = { path = "crates/aegis-security" }
 aegis-storage = { path = "crates/aegis-storage" }
 aegis-platform = { path = "crates/aegis-platform" }
 aegis-scanner = { path = "crates/aegis-scanner" }
+aegis-analyzer = { path = "crates/aegis-analyzer" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 [profile.release]
