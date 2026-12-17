@@ -113,7 +113,7 @@ export function Insights() {
       {msg && <p>{msg}</p>}
 
       {all.length === 0 ? (
-        <p>{s.empty}</p>
+        <div className="empty">{s.empty}</div>
       ) : (
         <>
           <p>

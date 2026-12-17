@@ -2,6 +2,12 @@ import { create } from "zustand";
 import { detectLang, dict, Lang } from "./i18n";
 import { AppInfo, Channel, ipc, Metrics, onEvent, OpResult, PlanResult, ScanResult, UpdateInfo } from "./ipc";
 
+export type Theme = "system" | "light" | "dark";
+export const applyTheme = (t: Theme) => {
+  if (t === "system") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+};
+
 export type View = "dashboard" | "scan" | "recommendations" | "tools" | "insights" | "history" | "settings";
 
 // El canal por defecto sale de la version instalada (0.2.0-beta.1 -> beta).
@@ -9,6 +15,8 @@ const channelOf = (v: string): Channel => (v.includes("alpha") ? "alpha" : v.inc
 
 type State = {
   view: View;
+  theme: Theme;
+  setTheme: (t: Theme) => Promise<void>;
   lang: Lang;
   setLang: (l: Lang) => Promise<void>;
   info: AppInfo | null;
@@ -38,6 +46,8 @@ type State = {
 
 export const useStore = create<State>((set, get) => ({
   view: "dashboard",
+  theme: "system",
+  setTheme: (t) => ipc.setSetting("theme", t),
   lang: detectLang(),
   setLang: (l) => ipc.setSetting("language", l),
   info: null,
@@ -75,11 +85,17 @@ export const useStore = create<State>((set, get) => ({
     const info = await ipc.appInfo();
     const saved = (await ipc.getSetting("update_channel")) as Channel | null;
     const lang = (await ipc.getSetting("language")) as Lang | null;
-    set({ info, channel: saved ?? channelOf(info.version), lang: lang ?? get().lang });
+    const theme = ((await ipc.getSetting("theme")) as Theme | null) ?? "system";
+    applyTheme(theme);
+    set({ info, theme, channel: saved ?? channelOf(info.version), lang: lang ?? get().lang });
     // Cambios de ajustes hechos desde cualquier vista llegan por evento.
     await onEvent("aegis://setting-changed", ([k, v]) => {
       if (k === "update_channel") set({ channel: v as Channel, update: null });
       if (k === "language") set({ lang: v as Lang });
+      if (k === "theme") {
+        applyTheme(v as Theme);
+        set({ theme: v as Theme });
+      }
     });
     await onEvent("aegis://scan-progress", (progress) => set({ progress }));
     await onEvent("aegis://cleanup-operation", (op) => set({ cleanOps: [...get().cleanOps, op] }));

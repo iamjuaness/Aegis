@@ -150,7 +150,7 @@ export function Recommendations() {
               </option>
             ))}
           </select>
-          <button onClick={review}>{t.clean.review}</button>
+          <button className="primary" onClick={review}>{t.clean.review}</button>
           {planError && <span className="warn">{planError}</span>}
         </div>
       )}
