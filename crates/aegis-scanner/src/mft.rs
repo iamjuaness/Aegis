@@ -179,8 +179,10 @@ fn attribute(ty: u32, a: &[u8], rec: u32, out: &mut Batch) {
             out.text.extend(
                 char::decode_utf16(
                     units
-                        .chunks_exact(2)
-                        .map(|c| u16::from_le_bytes([c[0], c[1]])),
+                        .iter()
+                        .step_by(2)
+                        .zip(units.iter().skip(1).step_by(2))
+                        .map(|(lo, hi)| u16::from_le_bytes([*lo, *hi])),
                 )
                 .map(|c| c.unwrap_or('\u{FFFD}')),
             );
