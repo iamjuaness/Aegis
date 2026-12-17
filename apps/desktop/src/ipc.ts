@@ -108,6 +108,74 @@ export type Report = {
   findings: Finding[];
   totals: { recommended: number; cleanable: number; review: number; protected: number };
 };
+export type CleanMethod = "quarantine" | "delete";
+export type DenyReason =
+  | "protected"
+  | "out_of_scope"
+  | "unknown"
+  | "identity_changed"
+  | "link_in_path"
+  | "rule_changed"
+  | "not_cleanable"
+  | "method_not_allowed"
+  | "app_running"
+  | "cross_volume"
+  | "missing";
+export type Size = { files: number; logical: number; allocated: number };
+export type PlannedOp = {
+  node: number;
+  target: string;
+  rule: string;
+  rule_version: number;
+  name: Text;
+  safety: Safety;
+  size: Size;
+  denied: DenyReason | null;
+};
+export type Plan = { id: number; method: CleanMethod; ops: PlannedOp[] };
+export type ItemError = { path: string; message: string };
+export type Outcome = { files: number; bytes: number; failed: number; errors: ItemError[] };
+export type OpStatus = "Completed" | "PartiallyCompleted" | "Failed" | "Rejected";
+export type OpResult = {
+  id: number;
+  node: number;
+  target: string;
+  rule: string;
+  status: OpStatus;
+  reason: DenyReason | null;
+  error: string | null;
+  outcome: Outcome;
+  quarantine: string | null;
+  remaining: Size;
+};
+export type PlanResult = {
+  plan: number;
+  status: string;
+  ops: OpResult[];
+  files: number;
+  bytes: number;
+  failed: number;
+  error: string | null;
+};
+export type OperationRow = {
+  id: number;
+  plan_id: number;
+  rule: string;
+  rule_version: number;
+  target: string;
+  method: string;
+  status: string;
+  reason: string | null;
+  files: number;
+  bytes: number;
+  failed: number;
+  errors: string | null;
+  quarantine: string | null;
+  started_at: string;
+  finished_at: string | null;
+  restored_at: string | null;
+  purged_at: string | null;
+};
 export type ScanResult = { metrics?: Metrics; cancelled?: boolean; errors?: { path: string; message: string }[]; error?: string };
 
 // Unica puerta al backend: comandos y eventos tipados.
@@ -126,12 +194,19 @@ export const ipc = {
   stats: (node: number) => invoke<Stats>("analyzer_get_extensions", { node }),
   details: (node: number) => invoke<Details>("analyzer_get_details", { node }),
   recommendations: () => invoke<Report>("intelligence_run"),
+  cleanupPreview: (nodes: number[], method: CleanMethod) => invoke<Plan>("cleanup_preview", { nodes, method }),
+  cleanupExecute: (plan: number, permanent: boolean) => invoke<void>("cleanup_execute", { plan, permanent }),
+  history: () => invoke<OperationRow[]>("cleanup_history"),
+  restore: (id: number) => invoke<Outcome>("quarantine_restore", { id }),
+  purge: (id: number) => invoke<Outcome>("quarantine_purge", { id }),
 };
 
 type Events = {
   "aegis://setting-changed": [string, string];
   "aegis://scan-progress": Metrics;
   "aegis://scan-done": [number, string, ScanResult];
+  "aegis://cleanup-operation": OpResult;
+  "aegis://cleanup-done": PlanResult;
 };
 export const onEvent = <K extends keyof Events>(name: K, fn: (payload: Events[K]) => void) =>
   listen<Events[K]>(name, (e) => fn(e.payload));

@@ -1,12 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use aegis_analyzer::{Metric, Page, Query, Row, Stats, Tree, TreeBuilder, TreemapNode};
+use aegis_application::{
+    cleanup::{self, CleanMethod, Context, OpStatus, Plan},
+    intelligence,
+};
 use aegis_core::JobStatus;
 use aegis_platform::{NativePlatform, OsInfo, Platform, VolumeInfo};
 use aegis_scanner::{scan, validate_roots, ScanOptions};
 use aegis_storage::Storage;
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -131,6 +136,9 @@ fn start_scan(
     roots: Vec<PathBuf>,
 ) -> Result<i64, String> {
     let roots = validate_roots(&roots).map_err(|e| e.to_string())?;
+    if app.state::<Cleaning>().0.load(Ordering::SeqCst) {
+        return Err("a cleanup is running".into());
+    }
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut a = active.0.lock().map_err(|e| e.to_string())?;
@@ -280,16 +288,190 @@ async fn intelligence_run(
     .map_err(|e| e.to_string())?
 }
 
+/// Plans that the user saw and did not confirm yet. A plan runs once.
+#[derive(Default)]
+struct Plans(Mutex<HashMap<i64, Plan>>);
+
+/// True while a cleanup runs: no scan and no second cleanup meanwhile.
+#[derive(Default)]
+struct Cleaning(AtomicBool);
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Root paths of the tree: the scope of a cleanup.
+fn tree_roots(t: &Tree) -> Vec<PathBuf> {
+    t.roots().iter().filter_map(|&r| t.path(r)).collect()
+}
+
+/// Simulation of a cleanup for the selected findings. Nothing changes on disk.
+#[tauri::command]
+async fn cleanup_preview(
+    app: AppHandle,
+    nodes: Vec<u32>,
+    method: CleanMethod,
+) -> Result<Plan, String> {
+    blocking(move || {
+        let a = app.state::<Analysis>();
+        let g = a.0.read().map_err(|e| e.to_string())?;
+        let t = g.as_ref().ok_or("no scan results")?;
+        let cat = intelligence::catalog();
+        let ctx = Context::native(cat, tree_roots(t))?;
+        let report = intelligence::run(t);
+        let id = app
+            .state::<Mutex<Storage>>()
+            .lock()
+            .map_err(|e| e.to_string())?
+            .create_plan(&format!("{method:?}").to_lowercase())
+            .map_err(|e| e.to_string())?;
+        let plan = cleanup::plan(cat, &ctx, &report, &nodes, method, id);
+        app.state::<Plans>()
+            .0
+            .lock()
+            .map_err(|e| e.to_string())?
+            .insert(id, plan.clone());
+        Ok(plan)
+    })
+    .await
+}
+
+/// Runs a plan that the user confirmed. Each operation is validated again first. Results come
+/// as `cleanup-operation` events and one `cleanup-done` event.
+#[tauri::command]
+fn cleanup_execute(app: AppHandle, plan: i64, permanent: bool) -> Result<(), String> {
+    if app
+        .state::<ActiveScan>()
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .is_some()
+    {
+        return Err("a scan is running".into());
+    }
+    let roots = {
+        let g = app.state::<Analysis>();
+        let g = g.0.read().map_err(|e| e.to_string())?;
+        tree_roots(g.as_ref().ok_or("no scan results")?)
+    };
+    let p = app
+        .state::<Plans>()
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .remove(&plan)
+        .ok_or("unknown plan")?;
+    // A direct deletion cannot be undone: the user must say so explicitly.
+    if p.method == CleanMethod::Delete && !permanent {
+        return Err("a direct deletion needs an explicit confirmation".into());
+    }
+    if app.state::<Cleaning>().0.swap(true, Ordering::SeqCst) {
+        return Err("a cleanup is running".into());
+    }
+    std::thread::spawn(move || {
+        let cat = intelligence::catalog();
+        let db = app.state::<Mutex<Storage>>();
+        if let Ok(d) = db.lock() {
+            let _ = d.set_plan_status(p.id, "Confirmed", false);
+        }
+        let result = match Context::native(cat, roots) {
+            Ok(ctx) => cleanup::execute(cat, &ctx, &db, &p, |op| {
+                let _ = app.emit("aegis://cleanup-operation", op);
+            }),
+            Err(e) => {
+                if let Ok(d) = db.lock() {
+                    let _ = d.set_plan_status(p.id, "Failed", true);
+                }
+                cleanup::PlanResult {
+                    plan: p.id,
+                    status: "Failed".into(),
+                    ops: Vec::new(),
+                    files: 0,
+                    bytes: 0,
+                    failed: 0,
+                    error: Some(e),
+                }
+            }
+        };
+        // The tree shows what is still on disk, so the analyzer and the recommendations agree.
+        if let Ok(mut g) = app.state::<Analysis>().0.write() {
+            if let Some(t) = g.as_mut() {
+                for op in &result.ops {
+                    if matches!(
+                        op.status,
+                        OpStatus::Completed | OpStatus::PartiallyCompleted
+                    ) {
+                        let r = op.remaining;
+                        t.mark_cleaned(op.node, r.files as u32, r.logical, r.allocated);
+                    }
+                }
+            }
+        }
+        app.state::<Cleaning>().0.store(false, Ordering::SeqCst);
+        let _ = app.emit("aegis://cleanup-done", &result);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn cleanup_history(db: State<Mutex<Storage>>) -> Result<Vec<aegis_storage::OperationRow>, String> {
+    db.lock()
+        .map_err(|e| e.to_string())?
+        .operations(500)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn quarantine_restore(app: AppHandle, id: i64) -> Result<aegis_cleaner::Outcome, String> {
+    blocking(move || {
+        let ctx = Context::native(intelligence::catalog(), Vec::new())?;
+        cleanup::restore(&ctx, &app.state::<Mutex<Storage>>(), id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn quarantine_purge(app: AppHandle, id: i64) -> Result<aegis_cleaner::Outcome, String> {
+    blocking(move || {
+        let ctx = Context::native(intelligence::catalog(), Vec::new())?;
+        cleanup::purge(&ctx, &app.state::<Mutex<Storage>>(), id)
+    })
+    .await
+}
+
+/// At start: recover interrupted cleanups, then apply the quarantine retention.
+fn maintain(app: AppHandle) {
+    let db = app.state::<Mutex<Storage>>();
+    cleanup::recover(&db);
+    let days = db
+        .lock()
+        .ok()
+        .and_then(|d| d.setting("quarantine_retention_days").ok().flatten())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30);
+    if let Ok(ctx) = Context::native(intelligence::catalog(), Vec::new()) {
+        cleanup::apply_retention(&ctx, &db, days);
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(ActiveScan::default())
         .manage(Analysis::default())
+        .manage(Plans::default())
+        .manage(Cleaning::default())
         .setup(|app| {
             let dir = NativePlatform.user_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             app.manage(Mutex::new(Storage::open(&dir.join("aegis.db"))?));
+            let h = app.handle().clone();
+            std::thread::spawn(move || maintain(h));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -305,7 +487,12 @@ fn main() {
             analyzer_get_treemap,
             analyzer_get_extensions,
             analyzer_get_details,
-            intelligence_run
+            intelligence_run,
+            cleanup_preview,
+            cleanup_execute,
+            cleanup_history,
+            quarantine_restore,
+            quarantine_purge
         ])
         .run(tauri::generate_context!())
         .expect("Aegis could not start");
