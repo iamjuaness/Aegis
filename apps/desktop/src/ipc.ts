@@ -193,6 +193,25 @@ export type Duplicates = {
 };
 export type ScanResult = { metrics?: Metrics; cancelled?: boolean; errors?: { path: string; message: string }[]; error?: string };
 
+export type Snapshot = {
+  id: number;
+  root: string;
+  /** Unix seconds. */
+  taken_at: number;
+  files: number;
+  bytes: number;
+  volume_total: number;
+  volume_free: number;
+};
+export type Change = { path: string; before: number; after: number; delta: number };
+export type Diff = { from: Snapshot; to: Snapshot; changes: Change[] };
+export type Alert =
+  | { kind: "growth"; path: string; delta: number; after: number }
+  | { kind: "low_space"; free_pct: number }
+  | { kind: "filling_up"; days: number };
+export type ScheduleConfig = { enabled: boolean; days: number; rules: string[] };
+export type Schedule = { config: ScheduleConfig; candidates: { id: string; name: { en: string; es: string } }[]; last: number | null };
+
 // Unica puerta al backend: comandos y eventos tipados.
 export const ipc = {
   appInfo: () => invoke<AppInfo>("app_info"),
@@ -219,6 +238,13 @@ export const ipc = {
   dockerPrune: () => invoke<Outcome>("docker_prune"),
   findDuplicates: (min: number) => invoke<Duplicates>("duplicates_find", { min }),
   cancelDuplicates: () => invoke<void>("duplicates_cancel"),
+  snapshots: (root: string | null) => invoke<Snapshot[]>("insights_snapshots", { root }),
+  compare: (from: number, to: number) => invoke<Diff>("insights_compare", { from, to }),
+  dirHistory: (root: string, path: string) => invoke<[number, number][]>("insights_history", { root, path }),
+  deleteSnapshot: (id: number) => invoke<void>("insights_delete", { id }),
+  alerts: (root: string) => invoke<Alert[]>("insights_alerts", { root }),
+  schedule: () => invoke<Schedule>("schedule_get"),
+  setSchedule: (config: ScheduleConfig) => invoke<void>("schedule_set", { config }),
   reveal: (path: string) => invoke<void>("reveal_path", { path }),
 };
 

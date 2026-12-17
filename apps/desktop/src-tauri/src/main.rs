@@ -3,13 +3,13 @@
 use aegis_analyzer::{Metric, Page, Query, Row, Stats, Tree, TreeBuilder, TreemapNode};
 use aegis_application::{
     cleanup::{self, CleanMethod, Context, OpStatus, Plan},
-    intelligence, providers,
+    insights, intelligence, providers, schedule,
 };
 use aegis_core::JobStatus;
 use aegis_platform::{NativePlatform, OsInfo, Platform, VolumeInfo};
 use aegis_providers::{docker, duplicates, trash};
 use aegis_scanner::{scan, validate_roots, ScanOptions};
-use aegis_storage::Storage;
+use aegis_storage::{SnapshotRow, Storage};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -128,14 +128,24 @@ struct ActiveScan(Mutex<Option<Arc<AtomicBool>>>);
 #[derive(Default)]
 struct Analysis(RwLock<Option<Tree>>);
 
+/// Runs after a scan ends, on the scan thread. Used by the scheduled cleanup.
+type AfterScan = Box<dyn FnOnce(&AppHandle, JobStatus) + Send>;
+
 #[tauri::command]
-fn start_scan(
-    app: AppHandle,
-    active: State<ActiveScan>,
-    analysis: State<Analysis>,
-    db: State<Mutex<Storage>>,
+fn start_scan(app: AppHandle, roots: Vec<PathBuf>) -> Result<i64, String> {
+    begin_scan(&app, roots, None)
+}
+
+fn begin_scan(
+    app: &AppHandle,
     roots: Vec<PathBuf>,
+    then: Option<AfterScan>,
 ) -> Result<i64, String> {
+    let (active, analysis, db) = (
+        app.state::<ActiveScan>(),
+        app.state::<Analysis>(),
+        app.state::<Mutex<Storage>>(),
+    );
     let roots = validate_roots(&roots).map_err(|e| e.to_string())?;
     if app.state::<Cleaning>().0.load(Ordering::SeqCst) {
         return Err("a cleanup is running".into());
@@ -160,6 +170,7 @@ fn start_scan(
         .map_err(|e| e.to_string())?
         .start_scan(&label)
         .map_err(|e| e.to_string())?;
+    let app = app.clone();
     // Hilo propio: la UI nunca espera al recorrido.
     std::thread::spawn(move || {
         let mut tree = TreeBuilder::default();
@@ -183,13 +194,21 @@ fn start_scan(
         let payload = payload.unwrap_or_default();
         // A cancelled scan keeps its partial tree: the user can still look at it.
         if status != JobStatus::Failed {
-            *app.state::<Analysis>().0.write().unwrap() = Some(tree.finish());
+            let tree = tree.finish();
+            // Only a complete scan is a snapshot: a partial one would look like a shrink.
+            if status == JobStatus::Completed {
+                save_snapshot(&app, id, &label, &roots[0], &tree);
+            }
+            *app.state::<Analysis>().0.write().unwrap() = Some(tree);
         }
         if let Ok(db) = app.state::<Mutex<Storage>>().lock() {
             let _ = db.finish_scan(id, status, &payload.to_string());
         }
         *app.state::<ActiveScan>().0.lock().unwrap() = None;
         let _ = app.emit("aegis://scan-done", (id, format!("{status:?}"), payload));
+        if let Some(f) = then {
+            f(&app, status);
+        }
     });
     Ok(id)
 }
@@ -377,49 +396,52 @@ fn cleanup_execute(app: AppHandle, plan: i64, permanent: bool) -> Result<(), Str
     if app.state::<Cleaning>().0.swap(true, Ordering::SeqCst) {
         return Err("a cleanup is running".into());
     }
-    std::thread::spawn(move || {
-        let cat = intelligence::catalog();
-        let db = app.state::<Mutex<Storage>>();
-        if let Ok(d) = db.lock() {
-            let _ = d.set_plan_status(p.id, "Confirmed", false);
-        }
-        let result = match Context::native(cat, roots) {
-            Ok(ctx) => cleanup::execute(cat, &ctx, &db, &p, |op| {
-                let _ = app.emit("aegis://cleanup-operation", op);
-            }),
-            Err(e) => {
-                if let Ok(d) = db.lock() {
-                    let _ = d.set_plan_status(p.id, "Failed", true);
-                }
-                cleanup::PlanResult {
-                    plan: p.id,
-                    status: "Failed".into(),
-                    ops: Vec::new(),
-                    files: 0,
-                    bytes: 0,
-                    failed: 0,
-                    error: Some(e),
-                }
-            }
-        };
-        // The tree shows what is still on disk, so the analyzer and the recommendations agree.
-        if let Ok(mut g) = app.state::<Analysis>().0.write() {
-            if let Some(t) = g.as_mut() {
-                for op in &result.ops {
-                    if matches!(
-                        op.status,
-                        OpStatus::Completed | OpStatus::PartiallyCompleted
-                    ) {
-                        let r = op.remaining;
-                        t.mark_cleaned(op.node, r.files as u32, r.logical, r.allocated);
-                    }
-                }
-            }
-        }
-        app.state::<Cleaning>().0.store(false, Ordering::SeqCst);
-        let _ = app.emit("aegis://cleanup-done", &result);
-    });
+    std::thread::spawn(move || run_plan(&app, p, roots));
     Ok(())
+}
+
+/// Runs a confirmed plan and ends the cleanup state. The caller has set `Cleaning`.
+fn run_plan(app: &AppHandle, p: Plan, roots: Vec<PathBuf>) {
+    let cat = intelligence::catalog();
+    let db = app.state::<Mutex<Storage>>();
+    if let Ok(d) = db.lock() {
+        let _ = d.set_plan_status(p.id, "Confirmed", false);
+    }
+    let result = match Context::native(cat, roots) {
+        Ok(ctx) => cleanup::execute(cat, &ctx, &db, &p, |op| {
+            let _ = app.emit("aegis://cleanup-operation", op);
+        }),
+        Err(e) => {
+            if let Ok(d) = db.lock() {
+                let _ = d.set_plan_status(p.id, "Failed", true);
+            }
+            cleanup::PlanResult {
+                plan: p.id,
+                status: "Failed".into(),
+                ops: Vec::new(),
+                files: 0,
+                bytes: 0,
+                failed: 0,
+                error: Some(e),
+            }
+        }
+    };
+    // The tree shows what is still on disk, so the analyzer and the recommendations agree.
+    if let Ok(mut g) = app.state::<Analysis>().0.write() {
+        if let Some(t) = g.as_mut() {
+            for op in &result.ops {
+                if matches!(
+                    op.status,
+                    OpStatus::Completed | OpStatus::PartiallyCompleted
+                ) {
+                    let r = op.remaining;
+                    t.mark_cleaned(op.node, r.files as u32, r.logical, r.allocated);
+                }
+            }
+        }
+    }
+    app.state::<Cleaning>().0.store(false, Ordering::SeqCst);
+    let _ = app.emit("aegis://cleanup-done", &result);
 }
 
 #[tauri::command]
@@ -554,6 +576,223 @@ fn reveal_path(path: PathBuf) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| e.to_string())
 }
 
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Saves the totals and the large folders of a complete scan for the history.
+fn save_snapshot(app: &AppHandle, scan: i64, label: &str, root: &std::path::Path, tree: &Tree) {
+    let (files, bytes, dirs) = insights::capture(tree, insights::MIN_DIR_BYTES);
+    let (volume_total, volume_free) = insights::volume_of(root);
+    let row = SnapshotRow {
+        id: 0,
+        root: label.into(),
+        taken_at: now_secs(),
+        files,
+        bytes,
+        volume_total,
+        volume_free,
+    };
+    if let Ok(mut d) = app.state::<Mutex<Storage>>().lock() {
+        let _ = d.add_snapshot(Some(scan), &row, &dirs);
+        let _ = d.prune_snapshots(200);
+    }
+}
+
+#[tauri::command]
+fn insights_snapshots(
+    db: State<Mutex<Storage>>,
+    root: Option<String>,
+) -> Result<Vec<SnapshotRow>, String> {
+    db.lock()
+        .map_err(|e| e.to_string())?
+        .snapshots(root.as_deref(), 500)
+        .map_err(|e| e.to_string())
+}
+
+/// What changed between two snapshots, the 200 largest changes.
+#[tauri::command]
+fn insights_compare(
+    db: State<Mutex<Storage>>,
+    from: i64,
+    to: i64,
+) -> Result<insights::Diff, String> {
+    let d = db.lock().map_err(|e| e.to_string())?;
+    let all = d.snapshots(None, 1000).map_err(|e| e.to_string())?;
+    let find = |id| {
+        all.iter()
+            .find(|s| s.id == id)
+            .cloned()
+            .ok_or("unknown snapshot")
+    };
+    let (from, to) = (find(from)?, find(to)?);
+    let mut changes = insights::compare(
+        &d.snapshot_dirs(from.id).map_err(|e| e.to_string())?,
+        &d.snapshot_dirs(to.id).map_err(|e| e.to_string())?,
+    );
+    changes.truncate(200);
+    Ok(insights::Diff { from, to, changes })
+}
+
+/// Size of one folder over time, oldest first: `(taken_at, bytes)`.
+#[tauri::command]
+fn insights_history(
+    db: State<Mutex<Storage>>,
+    root: String,
+    path: String,
+) -> Result<Vec<(i64, u64)>, String> {
+    db.lock()
+        .map_err(|e| e.to_string())?
+        .dir_history(&root, &path)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn insights_delete(db: State<Mutex<Storage>>, id: i64) -> Result<(), String> {
+    db.lock()
+        .map_err(|e| e.to_string())?
+        .delete_snapshot(id)
+        .map_err(|e| e.to_string())
+}
+
+/// Alerts for the newest snapshot of `root`, against the one before it.
+#[tauri::command]
+fn insights_alerts(
+    db: State<Mutex<Storage>>,
+    root: String,
+) -> Result<Vec<insights::Alert>, String> {
+    let d = db.lock().map_err(|e| e.to_string())?;
+    let h = d.snapshots(Some(&root), 30).map_err(|e| e.to_string())?;
+    let changes = match h.as_slice() {
+        [new, old, ..] => insights::compare(
+            &d.snapshot_dirs(old.id).map_err(|e| e.to_string())?,
+            &d.snapshot_dirs(new.id).map_err(|e| e.to_string())?,
+        ),
+        _ => Vec::new(),
+    };
+    let num = |k: &str| {
+        d.setting(k)
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse::<u64>().ok())
+    };
+    let def = insights::Limits::default();
+    let lim = insights::Limits {
+        growth_bytes: num("alert_growth_mb").map_or(def.growth_bytes, |m| m << 20),
+        low_free_pct: num("alert_low_free_pct").map_or(def.low_free_pct, |p| p.min(100) as u8),
+    };
+    Ok(insights::alerts(&h, &changes, &lim))
+}
+
+#[derive(Serialize)]
+struct Schedule {
+    config: schedule::Config,
+    candidates: Vec<schedule::Candidate>,
+    /// Unix seconds of the last run.
+    last: Option<i64>,
+}
+
+#[tauri::command]
+fn schedule_get(db: State<Mutex<Storage>>) -> Result<Schedule, String> {
+    let last = db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .setting("schedule_last")
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok());
+    Ok(Schedule {
+        config: schedule::load(&db),
+        candidates: schedule::candidate_list(intelligence::catalog()),
+        last,
+    })
+}
+
+#[tauri::command]
+fn schedule_set(db: State<Mutex<Storage>>, config: schedule::Config) -> Result<(), String> {
+    schedule::save(&db, intelligence::catalog(), &config)
+}
+
+/// Starts a scheduled run when one is due: a scan of the last scanned location, then a
+/// cleanup of the enabled rules. It does nothing while a scan or a cleanup runs.
+fn scheduled_tick(app: &AppHandle) {
+    let db = app.state::<Mutex<Storage>>();
+    let cfg = schedule::load(&db);
+    if !cfg.enabled || cfg.rules.is_empty() {
+        return;
+    }
+    let (last, label) = match db.lock() {
+        Ok(d) => (
+            d.setting("schedule_last")
+                .ok()
+                .flatten()
+                .and_then(|v| v.parse().ok()),
+            d.last_scan_root().ok().flatten(),
+        ),
+        Err(_) => return,
+    };
+    let Some(label) = label else { return };
+    if !schedule::due(last, now_secs() as u64, cfg.days) {
+        return;
+    }
+    let roots = label.split(';').map(PathBuf::from).collect();
+    let rules = cfg.rules;
+    let then: AfterScan = Box::new(move |app, status| {
+        if status == JobStatus::Completed {
+            scheduled_cleanup(app, &rules);
+        }
+    });
+    // A failed start (a scan is running) leaves the run due: the next tick tries again.
+    if begin_scan(app, roots, Some(then)).is_ok() {
+        if let Ok(d) = db.lock() {
+            let _ = d.set_setting("schedule_last", &now_secs().to_string());
+        }
+    }
+}
+
+/// Quarantines the findings of the enabled rules on the fresh tree. It never deletes.
+fn scheduled_cleanup(app: &AppHandle, rules: &[String]) {
+    if app.state::<Cleaning>().0.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let cat = intelligence::catalog();
+    let prepared = (|| -> Result<(Plan, Vec<PathBuf>), String> {
+        let a = app.state::<Analysis>();
+        let g = a.0.read().map_err(|e| e.to_string())?;
+        let t = g.as_ref().ok_or("no scan results")?;
+        let roots = tree_roots(t);
+        let ctx = Context::native(cat, roots.clone())?;
+        let report = intelligence::run(t);
+        let nodes = schedule::select(&report, rules);
+        if nodes.is_empty() {
+            return Err("nothing to clean".into());
+        }
+        let id = app
+            .state::<Mutex<Storage>>()
+            .lock()
+            .map_err(|e| e.to_string())?
+            .create_plan("quarantine")
+            .map_err(|e| e.to_string())?;
+        Ok((
+            cleanup::plan(cat, &ctx, &report, &nodes, CleanMethod::Quarantine, id),
+            roots,
+        ))
+    })();
+    match prepared {
+        Ok((mut p, roots)) => {
+            // Only undoable operations run from a schedule.
+            p.ops.retain(|o| o.method == CleanMethod::Quarantine);
+            if let Ok(d) = app.state::<Mutex<Storage>>().lock() {
+                let _ = d.audit("scheduled_cleanup", &format!("plan {}", p.id), "started");
+            }
+            run_plan(app, p, roots);
+        }
+        Err(_) => app.state::<Cleaning>().0.store(false, Ordering::SeqCst),
+    }
+}
+
 /// At start: recover interrupted cleanups, then apply the quarantine retention.
 fn maintain(app: AppHandle) {
     let db = app.state::<Mutex<Storage>>();
@@ -584,6 +823,12 @@ fn main() {
             app.manage(Mutex::new(Storage::open(&dir.join("aegis.db"))?));
             let h = app.handle().clone();
             std::thread::spawn(move || maintain(h));
+            // The schedule runs only while Aegis is open.
+            let h = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(300));
+                scheduled_tick(&h);
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -610,6 +855,13 @@ fn main() {
             docker_prune,
             duplicates_find,
             duplicates_cancel,
+            insights_snapshots,
+            insights_compare,
+            insights_history,
+            insights_delete,
+            insights_alerts,
+            schedule_get,
+            schedule_set,
             reveal_path
         ])
         .run(tauri::generate_context!())

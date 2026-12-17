@@ -7,7 +7,29 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_scan_summary.sql"),
     include_str!("../migrations/0003_cleanup.sql"),
+    include_str!("../migrations/0004_snapshots.sql"),
 ];
+
+/// Size of one folder in a snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct DirSize {
+    pub path: String,
+    pub bytes: u64,
+    pub files: u64,
+}
+
+/// Totals of one snapshot. Its folders are read with `snapshot_dirs`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SnapshotRow {
+    pub id: i64,
+    pub root: String,
+    /// Seconds since the Unix epoch.
+    pub taken_at: i64,
+    pub files: u64,
+    pub bytes: u64,
+    pub volume_total: u64,
+    pub volume_free: u64,
+}
 
 /// One row of the cleanup log.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -86,6 +108,8 @@ impl Storage {
     }
 
     fn migrate(mut conn: Connection) -> Result<Self, StorageError> {
+        // Deleting a snapshot must delete its folders too.
+        conn.pragma_update(None, "foreign_keys", true)?;
         let applied: usize = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         for (i, sql) in MIGRATIONS.iter().enumerate().skip(applied) {
             let tx = conn.transaction()?;
@@ -244,6 +268,125 @@ impl Storage {
         Ok(())
     }
 
+    /// Saves a snapshot and its folders in one transaction.
+    pub fn add_snapshot(
+        &mut self,
+        scan_id: Option<i64>,
+        row: &SnapshotRow,
+        dirs: &[DirSize],
+    ) -> Result<i64, StorageError> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO snapshots(scan_id,root,taken_at,files,bytes,volume_total,volume_free)
+             VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            rusqlite::params![
+                scan_id,
+                row.root,
+                row.taken_at,
+                row.files,
+                row.bytes,
+                row.volume_total,
+                row.volume_free
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        {
+            let mut st = tx.prepare(
+                "INSERT OR REPLACE INTO snapshot_dirs(snapshot_id,path,bytes,files) VALUES(?1,?2,?3,?4)",
+            )?;
+            for d in dirs {
+                st.execute(rusqlite::params![id, d.path, d.bytes, d.files])?;
+            }
+        }
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Newest first. `root` limits the list to one scanned location.
+    pub fn snapshots(
+        &self,
+        root: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<SnapshotRow>, StorageError> {
+        let mut st = self.conn.prepare(
+            "SELECT id,root,taken_at,files,bytes,volume_total,volume_free FROM snapshots
+             WHERE ?1 IS NULL OR root=?1 ORDER BY taken_at DESC, id DESC LIMIT ?2",
+        )?;
+        let rows = st
+            .query_map(rusqlite::params![root, limit], |r| {
+                Ok(SnapshotRow {
+                    id: r.get(0)?,
+                    root: r.get(1)?,
+                    taken_at: r.get(2)?,
+                    files: r.get(3)?,
+                    bytes: r.get(4)?,
+                    volume_total: r.get(5)?,
+                    volume_free: r.get(6)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn snapshot_dirs(&self, id: i64) -> Result<Vec<DirSize>, StorageError> {
+        let mut st = self.conn.prepare(
+            "SELECT path,bytes,files FROM snapshot_dirs WHERE snapshot_id=?1 ORDER BY bytes DESC",
+        )?;
+        let rows = st
+            .query_map([id], |r| {
+                Ok(DirSize {
+                    path: r.get(0)?,
+                    bytes: r.get(1)?,
+                    files: r.get(2)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Size of one folder in each snapshot of `root`, oldest first. `(taken_at, bytes)`.
+    /// A snapshot without the folder is left out: it was under the size limit or absent.
+    pub fn dir_history(&self, root: &str, path: &str) -> Result<Vec<(i64, u64)>, StorageError> {
+        let mut st = self.conn.prepare(
+            "SELECT s.taken_at, d.bytes FROM snapshots s JOIN snapshot_dirs d ON d.snapshot_id=s.id
+             WHERE s.root=?1 AND d.path=?2 ORDER BY s.taken_at, s.id",
+        )?;
+        let rows = st
+            .query_map([root, path], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Root label of the newest completed scan.
+    pub fn last_scan_root(&self) -> Result<Option<String>, StorageError> {
+        match self.conn.query_row(
+            "SELECT root FROM scan_jobs WHERE status='Completed' ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        ) {
+            Ok(v) => Ok(Some(v)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn delete_snapshot(&self, id: i64) -> Result<(), StorageError> {
+        self.conn
+            .execute("DELETE FROM snapshots WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    /// Keeps the newest `keep` snapshots of each root.
+    pub fn prune_snapshots(&self, keep: u32) -> Result<usize, StorageError> {
+        Ok(self.conn.execute(
+            "DELETE FROM snapshots WHERE id IN (
+               SELECT id FROM (SELECT id, ROW_NUMBER() OVER
+                 (PARTITION BY root ORDER BY taken_at DESC, id DESC) AS n FROM snapshots)
+               WHERE n > ?1)",
+            [keep],
+        )?)
+    }
+
     pub fn audit(&self, action: &str, target: &str, outcome: &str) -> Result<(), StorageError> {
         self.conn.execute(
             "INSERT INTO audit_records(at,action,target,outcome) VALUES(datetime('now'),?1,?2,?3)",
@@ -277,6 +420,44 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshots_roundtrip_and_prune() {
+        let mut s = Storage::open_in_memory().unwrap();
+        for t in 1..=3 {
+            let row = SnapshotRow {
+                id: 0,
+                root: "C:\\".into(),
+                taken_at: t,
+                files: 10,
+                bytes: 100 * t as u64,
+                volume_total: 1000,
+                volume_free: 500,
+            };
+            let d = [DirSize {
+                path: "C:\\a".into(),
+                bytes: 5,
+                files: 1,
+            }];
+            s.add_snapshot(None, &row, &d).unwrap();
+        }
+        let all = s.snapshots(Some("C:\\"), 10).unwrap();
+        assert_eq!(
+            all.iter().map(|r| r.taken_at).collect::<Vec<_>>(),
+            [3, 2, 1]
+        );
+        assert_eq!(s.snapshot_dirs(all[0].id).unwrap().len(), 1);
+        assert_eq!(s.dir_history("C:\\", "C:\\a").unwrap().len(), 3);
+        assert_eq!(s.last_scan_root().unwrap(), None);
+        assert_eq!(s.prune_snapshots(2).unwrap(), 1);
+        assert_eq!(s.snapshots(None, 10).unwrap().len(), 2);
+        let n: i64 = s
+            .conn
+            .query_row("SELECT COUNT(*) FROM snapshot_dirs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2);
+        assert!(s.snapshots(Some("D:\\"), 10).unwrap().is_empty());
+    }
 
     #[test]
     fn migrates_and_roundtrips_settings() {

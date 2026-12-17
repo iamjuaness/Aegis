@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aegis-analyzer"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "aegis-core",
  "aegis-scanner",
@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-application"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "aegis-analyzer",
  "aegis-cleaner",
@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-cleaner"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "aegis-platform",
  "serde",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-core"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "serde",
  "serde_json",
@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-desktop"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "aegis-analyzer",
  "aegis-application",
@@ -75,14 +75,14 @@ dependencies = [
 
 [[package]]
 name = "aegis-filesystem"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "aegis-core",
 ]
 
 [[package]]
 name = "aegis-platform"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "aegis-core",
  "dirs 6.0.0",
@@ -93,7 +93,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-providers"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "aegis-analyzer",
  "aegis-cleaner",
@@ -108,7 +108,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-rules"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "aegis-core",
  "serde",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-scanner"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "aegis-core",
  "aegis-platform",
@@ -126,7 +126,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-security"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "aegis-core",
  "serde",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-storage"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "aegis-core",
  "rusqlite",
@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-testkit"
-version = "0.1.0-alpha.8"
+version = "0.1.0-alpha.9"
 dependencies = [
  "aegis-core",
 ]
