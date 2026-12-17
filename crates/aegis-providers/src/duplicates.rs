@@ -96,7 +96,7 @@ pub fn find(tree: &Tree, min: u64, stop: &AtomicBool) -> Duplicates {
     let mut sizes: Vec<(u64, Vec<u32>)> =
         by_size.into_iter().filter(|(_, v)| v.len() > 1).collect();
     // Big files first: if the user cancels, the result already has the biggest waste.
-    sizes.sort_by(|a, b| b.0.cmp(&a.0));
+    sizes.sort_by_key(|s| std::cmp::Reverse(s.0));
     let mut groups = Vec::new();
     for (size, ids) in sizes {
         if out.cancelled || stop.load(Ordering::Relaxed) {
