@@ -18,6 +18,8 @@ use std::{
 
 /// Item errors sent to the UI for each operation. The log keeps them too.
 const UI_ERRORS: usize = 20;
+/// Longest time that the command of a tool can run.
+const TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -26,6 +28,9 @@ pub enum CleanMethod {
     Quarantine,
     /// Delete for good. Only for rules that allow it.
     Delete,
+    /// Run the own command of the tool that owns the location (rule `command`). It cannot be
+    /// undone. The plan selects it for each operation when the tool is on this machine.
+    Command,
 }
 
 impl CleanMethod {
@@ -33,6 +38,7 @@ impl CleanMethod {
         match self {
             CleanMethod::Quarantine => "quarantine",
             CleanMethod::Delete => "delete",
+            CleanMethod::Command => "command",
         }
     }
 }
@@ -89,6 +95,11 @@ pub struct PlannedOp {
     pub rule_version: u32,
     pub name: Text,
     pub safety: SafetyClass,
+    /// How this operation cleans: the plan method, or `Command` when the rule has a command
+    /// and its tool is on this machine.
+    pub method: CleanMethod,
+    /// The command of the tool, for `Command`. Empty for the other methods.
+    pub command: Vec<String>,
     /// What is in the location now (simulation). Zero when the operation is denied.
     pub size: Size,
     /// Set when the operation cannot run. It is not executed.
@@ -188,6 +199,7 @@ pub fn validate(
     let method_ok = match method {
         CleanMethod::Quarantine => r.method != Method::None,
         CleanMethod::Delete => r.method == Method::DirectDelete,
+        CleanMethod::Command => !r.command.is_empty(),
     };
     if !method_ok {
         return denied(DenyReason::MethodNotAllowed);
@@ -237,6 +249,22 @@ pub fn plan(
         .iter()
         .filter(|f| nodes.contains(&f.node))
         .map(|f| {
+            // Spec, Stage 5: the own mechanism of the tool first, when the tool is here.
+            let command = cat
+                .rules
+                .iter()
+                .find(|r| r.id == f.rule)
+                .map(|r| r.command.clone())
+                .filter(|c| {
+                    c.first()
+                        .is_some_and(|p| aegis_providers::tool::find(p).is_some())
+                })
+                .unwrap_or_default();
+            let method = if command.is_empty() {
+                method
+            } else {
+                CleanMethod::Command
+            };
             let v = validate(cat, ctx, &f.path, &f.rule, f.rule_version, None, method);
             PlannedOp {
                 node: f.node,
@@ -245,6 +273,8 @@ pub fn plan(
                 rule_version: f.rule_version,
                 name: f.name.clone(),
                 safety: f.safety,
+                method,
+                command,
                 size: if v.is_ok() {
                     aegis_cleaner::size_of(&f.path)
                 } else {
@@ -285,10 +315,10 @@ pub fn execute(
     plan: &Plan,
     mut on_op: impl FnMut(&OpResult),
 ) -> PlanResult {
-    let method = plan.method;
     let _ = lock(db).set_plan_status(plan.id, "Executing", false);
     let mut results = Vec::new();
     for op in &plan.ops {
+        let method = op.method;
         let id = match lock(db).start_operation(
             plan.id,
             &op.rule,
@@ -328,6 +358,7 @@ pub fn execute(
             Err(r) => res.reason = Some(r),
             Ok(_) => {
                 let run = match method {
+                    CleanMethod::Command => run_tool(cat, &op.rule, &op.target),
                     CleanMethod::Delete => aegis_cleaner::delete_contents(&op.target),
                     CleanMethod::Quarantine => {
                         let dir = ctx.quarantine.join(format!("op-{id}"));
@@ -408,6 +439,33 @@ pub fn execute(
         ops: results,
         error: None,
     }
+}
+
+/// Runs the command of the rule (from the catalog, never from the plan) and measures what
+/// left the location. The tool decides what it removes; Aegis only counts it.
+fn run_tool(cat: &Catalog, rule: &str, target: &Path) -> std::io::Result<Outcome> {
+    let cmd = cat
+        .rules
+        .iter()
+        .find(|r| r.id == rule)
+        .map(|r| r.command.clone())
+        .unwrap_or_default();
+    let before = aegis_cleaner::size_of(target);
+    let run = aegis_providers::tool::run(&cmd, TOOL_TIMEOUT)?;
+    if !run.success {
+        let why = match run.code {
+            Some(c) => format!("{} stopped with code {c}: {}", run.command, run.output),
+            None => format!("{} did not stop in time", run.command),
+        };
+        return Err(std::io::Error::other(why));
+    }
+    let after = aegis_cleaner::size_of(target);
+    Ok(Outcome {
+        files: before.files.saturating_sub(after.files),
+        bytes: before.allocated.saturating_sub(after.allocated),
+        failed: 0,
+        errors: Vec::new(),
+    })
 }
 
 /// The quarantine folder of a logged operation, after the checks against tampering: it is

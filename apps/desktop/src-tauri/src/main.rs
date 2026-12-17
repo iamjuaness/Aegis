@@ -3,10 +3,11 @@
 use aegis_analyzer::{Metric, Page, Query, Row, Stats, Tree, TreeBuilder, TreemapNode};
 use aegis_application::{
     cleanup::{self, CleanMethod, Context, OpStatus, Plan},
-    intelligence,
+    intelligence, providers,
 };
 use aegis_core::JobStatus;
 use aegis_platform::{NativePlatform, OsInfo, Platform, VolumeInfo};
+use aegis_providers::{docker, duplicates, trash};
 use aegis_scanner::{scan, validate_roots, ScanOptions};
 use aegis_storage::Storage;
 use serde::Serialize;
@@ -365,9 +366,13 @@ fn cleanup_execute(app: AppHandle, plan: i64, permanent: bool) -> Result<(), Str
         .map_err(|e| e.to_string())?
         .remove(&plan)
         .ok_or("unknown plan")?;
-    // A direct deletion cannot be undone: the user must say so explicitly.
-    if p.method == CleanMethod::Delete && !permanent {
-        return Err("a direct deletion needs an explicit confirmation".into());
+    // A direct deletion or a tool command cannot be undone: the user must say so explicitly.
+    let undoable = p
+        .ops
+        .iter()
+        .all(|o| o.denied.is_some() || o.method == CleanMethod::Quarantine);
+    if !undoable && !permanent {
+        return Err("a cleanup that cannot be undone needs an explicit confirmation".into());
     }
     if app.state::<Cleaning>().0.swap(true, Ordering::SeqCst) {
         return Err("a cleanup is running".into());
@@ -443,6 +448,112 @@ async fn quarantine_purge(app: AppHandle, id: i64) -> Result<aegis_cleaner::Outc
     .await
 }
 
+#[derive(Serialize)]
+struct ToolsStatus {
+    trash: Option<trash::TrashInfo>,
+    trash_error: Option<String>,
+    docker: docker::DockerStatus,
+}
+
+#[tauri::command]
+async fn tools_status() -> Result<ToolsStatus, String> {
+    blocking(|| {
+        let t = trash::query();
+        Ok(ToolsStatus {
+            trash_error: t.as_ref().err().map(|e| e.to_string()),
+            trash: t.ok(),
+            docker: docker::status(),
+        })
+    })
+    .await
+}
+
+/// Refuses a provider cleanup while a scan or another cleanup runs.
+fn begin_cleaning(app: &AppHandle) -> Result<(), String> {
+    if app
+        .state::<ActiveScan>()
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .is_some()
+    {
+        return Err("a scan is running".into());
+    }
+    if app.state::<Cleaning>().0.swap(true, Ordering::SeqCst) {
+        return Err("a cleanup is running".into());
+    }
+    Ok(())
+}
+
+async fn provider_cleanup(
+    app: AppHandle,
+    f: fn(&Mutex<Storage>) -> Result<aegis_cleaner::Outcome, String>,
+) -> Result<aegis_cleaner::Outcome, String> {
+    begin_cleaning(&app)?;
+    let h = app.clone();
+    let r = blocking(move || f(&h.state::<Mutex<Storage>>())).await;
+    app.state::<Cleaning>().0.store(false, Ordering::SeqCst);
+    r
+}
+
+/// Empties the trash of the OS. The UI asks the user first.
+#[tauri::command]
+async fn trash_empty(app: AppHandle) -> Result<aegis_cleaner::Outcome, String> {
+    provider_cleanup(app, providers::empty_trash).await
+}
+
+#[tauri::command]
+async fn docker_prune(app: AppHandle) -> Result<aegis_cleaner::Outcome, String> {
+    provider_cleanup(app, providers::prune_docker).await
+}
+
+#[derive(Default)]
+struct DupStop(Arc<AtomicBool>);
+
+/// Duplicate files of the last scan with `min` bytes or more. Read only.
+#[tauri::command]
+async fn duplicates_find(app: AppHandle, min: u64) -> Result<duplicates::Duplicates, String> {
+    let stop = app.state::<DupStop>().0.clone();
+    stop.store(false, Ordering::SeqCst);
+    blocking(move || {
+        let a = app.state::<Analysis>();
+        let g = a.0.read().map_err(|e| e.to_string())?;
+        let t = g.as_ref().ok_or("no scan results")?;
+        Ok(duplicates::find(t, min, &stop))
+    })
+    .await
+}
+
+#[tauri::command]
+fn duplicates_cancel(stop: State<DupStop>) {
+    stop.0.store(true, Ordering::SeqCst);
+}
+
+/// Shows a file in the file manager of the OS. Only for a file that exists.
+#[tauri::command]
+fn reveal_path(path: PathBuf) -> Result<(), String> {
+    let md = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+    if !md.is_file() {
+        return Err("not a file".into());
+    }
+    #[cfg(windows)]
+    let r = {
+        use std::os::windows::process::CommandExt;
+        // explorer.exe needs `/select,"path"` as is, without the verbatim prefix. A Windows
+        // path cannot contain `"`.
+        let s = path.to_string_lossy();
+        let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+        std::process::Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{s}\""))
+            .spawn()
+    };
+    #[cfg(unix)]
+    let r = std::process::Command::new("xdg-open")
+        .arg(path.parent().ok_or("no folder")?)
+        .spawn();
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// At start: recover interrupted cleanups, then apply the quarantine retention.
 fn maintain(app: AppHandle) {
     let db = app.state::<Mutex<Storage>>();
@@ -466,6 +577,7 @@ fn main() {
         .manage(Analysis::default())
         .manage(Plans::default())
         .manage(Cleaning::default())
+        .manage(DupStop::default())
         .setup(|app| {
             let dir = NativePlatform.user_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -492,7 +604,13 @@ fn main() {
             cleanup_execute,
             cleanup_history,
             quarantine_restore,
-            quarantine_purge
+            quarantine_purge,
+            tools_status,
+            trash_empty,
+            docker_prune,
+            duplicates_find,
+            duplicates_cancel,
+            reveal_path
         ])
         .run(tauri::generate_context!())
         .expect("Aegis could not start");

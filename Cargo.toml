@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*", "apps/desktop/src-tauri"]
 
 [workspace.package]
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 edition = "2021"
 license = "MIT"
 rust-version = "1.80"
@@ -20,9 +20,14 @@ aegis-analyzer = { path = "crates/aegis-analyzer" }
 aegis-rules = { path = "crates/aegis-rules" }
 aegis-cleaner = { path = "crates/aegis-cleaner" }
 aegis-application = { path = "crates/aegis-application" }
+aegis-providers = { path = "crates/aegis-providers" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 [profile.release]
 lto = true
 codegen-units = 1
 strip = true
+
+# Hashing of duplicates is too slow without optimization, also in `tauri dev`.
+[profile.dev.package.sha2]
+opt-level = 3

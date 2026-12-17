@@ -81,6 +81,54 @@ name = { en = "O", es = "O" }
 reason = { en = "a", es = "a" }
 locations = ["{home}/old"]
 examples = ["{home}/old"]
+
+[[rule]]
+id = "t.cache"
+version = 1
+provider = "test"
+os = "OS"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "quarantine"
+confidence = 90
+command = ["cargo", "--version"]
+name = { en = "T", es = "T" }
+reason = { en = "a", es = "a" }
+locations = ["{home}/t"]
+examples = ["{home}/t"]
+
+[[rule]]
+id = "m.cache"
+version = 1
+provider = "test"
+os = "OS"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "quarantine"
+confidence = 90
+command = ["aegis-no-such-tool", "clean"]
+name = { en = "T", es = "T" }
+reason = { en = "a", es = "a" }
+locations = ["{home}/m"]
+examples = ["{home}/m"]
+
+[[rule]]
+id = "f.cache"
+version = 1
+provider = "test"
+os = "OS"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "quarantine"
+confidence = 90
+command = ["cargo", "--no-such-flag"]
+name = { en = "T", es = "T" }
+reason = { en = "a", es = "a" }
+locations = ["{home}/f"]
+examples = ["{home}/f"]
 "#;
 
 struct Setup {
@@ -115,6 +163,9 @@ fn setup(name: &str) -> Setup {
     write(&home.join("old/o.dat"), 100);
     write(&home.join("personal/thesis.docx"), 10);
     write(&home.join("tool.bin"), 1);
+    write(&home.join("t/x.bin"), 300);
+    write(&home.join("m/y.bin"), 300);
+    write(&home.join("f/z.bin"), 300);
     let os = if cfg!(windows) { "windows" } else { "linux" };
     let cat = Catalog::parse(
         1,
@@ -359,4 +410,45 @@ fn a_changed_manifest_blocks_restore() {
     purge(&s.ctx, &s.db, op.id).unwrap();
     assert!(!dir.exists());
     assert!(s.home.join("personal/thesis.docx").exists());
+}
+
+#[test]
+fn a_rule_command_runs_when_its_tool_is_here() {
+    let s = setup("cmd");
+    let p = s.plan(&["t.cache", "m.cache", "f.cache"], CleanMethod::Quarantine);
+    let op = |r: &str| p.ops.iter().find(|o| o.rule == r).unwrap();
+    assert_eq!(op("t.cache").method, CleanMethod::Command);
+    assert_eq!(op("t.cache").command, ["cargo", "--version"]);
+    // No tool on this machine: the plan method applies.
+    assert_eq!(op("m.cache").method, CleanMethod::Quarantine);
+    assert!(op("m.cache").command.is_empty());
+    assert!(p.ops.iter().all(|o| o.denied.is_none()), "{:?}", p.ops);
+
+    let r = s.run(&p);
+    let res = |rule: &str| r.ops.iter().find(|o| o.rule == rule).unwrap();
+    // The tool decides what it removes: `cargo --version` removes nothing.
+    assert_eq!(res("t.cache").status, OpStatus::Completed);
+    assert_eq!(res("t.cache").outcome.files, 0);
+    assert_eq!(s.files("t"), 1);
+    assert_eq!(res("m.cache").status, OpStatus::Completed);
+    assert_eq!(s.files("m"), 0);
+    // A tool that fails gives a failed operation with its output.
+    assert_eq!(res("f.cache").status, OpStatus::Failed);
+    assert!(res("f.cache")
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("cargo --no-such-flag"));
+    assert_eq!(s.files("f"), 1);
+    let log = s.db.lock().unwrap().operations(10).unwrap();
+    assert!(log
+        .iter()
+        .any(|o| o.method == "command" && o.status == "Completed"));
+}
+
+#[test]
+fn the_command_method_needs_a_rule_command() {
+    let s = setup("cmd-deny");
+    let p = s.plan(&["q.cache"], CleanMethod::Command);
+    assert_eq!(p.ops[0].denied, Some(DenyReason::MethodNotAllowed));
 }

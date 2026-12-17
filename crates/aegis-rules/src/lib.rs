@@ -9,7 +9,7 @@ use std::{
 };
 
 /// Version of the built-in catalog. Increase it when a rule file changes.
-pub const CATALOG_VERSION: u32 = 1;
+pub const CATALOG_VERSION: u32 = 2;
 
 const FILES: &[(&str, &str)] = &[
     (
@@ -154,6 +154,11 @@ pub struct Rule {
     /// The application must be closed before a cleanup.
     #[serde(default)]
     pub close_app: bool,
+    /// Command of the tool that owns the location and cleans it itself: program name, then
+    /// arguments. When the program is on this machine, the cleanup runs it instead of
+    /// removing the files (spec, Stage 5: the own mechanism of the application first).
+    #[serde(default)]
+    pub command: Vec<String>,
     pub name: Text,
     pub reason: Text,
     /// Patterns: `{folder}/a/*/b`. `*` replaces exactly one path segment.
@@ -275,6 +280,16 @@ impl Catalog {
             }
             if r.examples.is_empty() {
                 e("needs at least one example");
+            }
+            if let Some(program) = r.command.first() {
+                // A program name only: the tool is found on PATH, never at a catalog path.
+                let plain = !program.is_empty() && !program.contains(['/', '\\', ' ', '.']);
+                if !plain || r.command.iter().any(|a| a.is_empty()) {
+                    e("command must be a program name and arguments that are not empty");
+                }
+                if !matches!(r.kind, Kind::Cache | Kind::Temporary) {
+                    e("only a cache or a temporary rule can have a command");
+                }
             }
         }
         err

@@ -12,7 +12,7 @@ pub enum SafetyClass {
 }
 
 /// Identidad estable de un archivo (volumen + id), para detectar cambios entre analisis y limpieza.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FileIdentity {
     pub volume: u64,
     pub file_id: u64,
