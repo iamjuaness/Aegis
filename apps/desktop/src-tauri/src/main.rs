@@ -1,7 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use aegis_platform::{NativePlatform, OsInfo, Platform, VolumeInfo};
+use aegis_storage::Storage;
 use serde::Serialize;
-use tauri::{AppHandle, Url};
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager, State, Url};
 use tauri_plugin_updater::UpdaterExt;
 
 // Repo de GitHub donde se publican las releases.
@@ -59,10 +62,65 @@ async fn install_update(app: AppHandle, channel: String) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Serialize)]
+struct AppInfo {
+    version: String,
+    model_version: u32,
+    os: OsInfo,
+    volumes: Vec<VolumeInfo>,
+}
+
+#[tauri::command]
+fn app_info(app: AppHandle) -> AppInfo {
+    let p = NativePlatform;
+    AppInfo {
+        version: app.package_info().version.to_string(),
+        model_version: aegis_core::MODEL_VERSION,
+        os: p.os_info(),
+        volumes: p.volumes(),
+    }
+}
+
+#[tauri::command]
+fn get_setting(db: State<Mutex<Storage>>, key: String) -> Result<Option<String>, String> {
+    db.lock()
+        .map_err(|e| e.to_string())?
+        .setting(&key)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_setting(
+    app: AppHandle,
+    db: State<Mutex<Storage>>,
+    key: String,
+    value: String,
+) -> Result<(), String> {
+    db.lock()
+        .map_err(|e| e.to_string())?
+        .set_setting(&key, &value)
+        .map_err(|e| e.to_string())?;
+    // Evento al frontend: todas las vistas ven el cambio sin recargar.
+    app.emit("aegis://setting-changed", (key, value))
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![check_update, install_update])
+        .setup(|app| {
+            let dir = NativePlatform.user_data_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            app.manage(Mutex::new(Storage::open(&dir.join("aegis.db"))?));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            check_update,
+            install_update,
+            app_info,
+            get_setting,
+            set_setting
+        ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Aegis");
 }

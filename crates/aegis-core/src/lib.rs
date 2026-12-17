@@ -25,3 +25,32 @@ pub enum AegisError {
     #[error("io: {0}")]
     Io(String),
 }
+
+/// Version del esquema de modelos compartidos; subir al cambiar contratos persistidos o por IPC.
+pub const MODEL_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ScanId(pub u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct RuleId(pub u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JobStatus {
+    Pending,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_roundtrip_json() {
+        let s = serde_json::to_string(&ScanId(7)).unwrap();
+        assert_eq!(serde_json::from_str::<ScanId>(&s).unwrap(), ScanId(7));
+    }
+}
