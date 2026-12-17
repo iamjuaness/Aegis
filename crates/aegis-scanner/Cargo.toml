@@ -6,3 +6,5 @@ license.workspace = true
 
 [dependencies]
 aegis-core.workspace = true
+aegis-platform.workspace = true
+serde.workspace = true

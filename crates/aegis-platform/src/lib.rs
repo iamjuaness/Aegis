@@ -108,6 +108,44 @@ impl Platform for NativePlatform {
     }
 }
 
+/// Atributo de reparse point (symlinks, junctions, placeholders de nube): el scanner no los sigue.
+#[cfg(windows)]
+pub fn is_link_like(md: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    md.file_type().is_symlink() || md.file_attributes() & 0x400 != 0
+}
+
+#[cfg(unix)]
+pub fn is_link_like(md: &std::fs::Metadata) -> bool {
+    md.file_type().is_symlink()
+}
+
+/// Bytes realmente ocupados en disco por un archivo (distinto del tamano logico).
+#[cfg(unix)]
+pub fn allocated_size(_path: &Path, md: &std::fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    md.blocks() * 512
+}
+
+// shortcut: Windows usa el tamano comprimido/sparse y redondea a clusters de 4096; no consulta el
+// tamano real de cluster del volumen. Mejorar con GetDiskFreeSpaceW si el analisis lo exige.
+#[cfg(windows)]
+pub fn allocated_size(path: &Path, md: &std::fs::Metadata) -> u64 {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetCompressedFileSizeW;
+    const CLUSTER: u64 = 4096;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut high = 0u32;
+    // SAFETY: `wide` termina en NUL y `high` es un u32 valido para escritura.
+    let low = unsafe { GetCompressedFileSizeW(wide.as_ptr(), &mut high) };
+    let size = if low == u32::MAX && std::io::Error::last_os_error().raw_os_error() != Some(0) {
+        md.len()
+    } else {
+        ((high as u64) << 32) | low as u64
+    };
+    size.div_ceil(CLUSTER) * CLUSTER
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,1 +1,343 @@
-//! Orquestacion del escaneo. Etapa 0: solo esqueleto.
+//! Scanner de solo lectura: productor-consumidor con workers de recorrido y un consumidor que agrupa
+//! en lotes. No sigue symlinks ni reparse points y no sale del alcance de las raices dadas.
+use aegis_core::{AegisError, FileIdentity};
+use aegis_platform::{allocated_size, is_link_like};
+use serde::Serialize;
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+        mpsc::sync_channel,
+        Condvar, Mutex,
+    },
+    time::{Duration, Instant},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum EntryKind {
+    File,
+    Dir,
+    /// Symlink o reparse point: se registra pero no se sigue.
+    Link,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub kind: EntryKind,
+    pub depth: u32,
+    pub logical_size: u64,
+    pub allocated_size: u64,
+    /// Solo disponible sin costo extra en Unix; en Windows se completa bajo demanda.
+    pub identity: Option<FileIdentity>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScanError {
+    pub path: PathBuf,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Metrics {
+    pub files: u64,
+    pub dirs: u64,
+    pub skipped: u64,
+    pub errors: u64,
+    pub logical_bytes: u64,
+    pub allocated_bytes: u64,
+    pub elapsed_ms: u64,
+    pub entries_per_sec: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScanSummary {
+    pub metrics: Metrics,
+    pub cancelled: bool,
+    pub errors: Vec<ScanError>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScanOptions {
+    pub workers: usize,
+    /// No cruzar a otro volumen (Linux: /proc, montajes). Por defecto activo.
+    pub one_filesystem: bool,
+    pub batch_size: usize,
+    /// Maximo de errores detallados guardados; el contador total no se limita.
+    pub max_errors: usize,
+}
+
+impl Default for ScanOptions {
+    fn default() -> Self {
+        Self {
+            workers: std::thread::available_parallelism().map_or(4, |n| n.get().min(8)),
+            one_filesystem: true,
+            batch_size: 1000,
+            max_errors: 1000,
+        }
+    }
+}
+
+/// Valida y normaliza las raices: existen, son directorios, absolutas y sin solaparse.
+pub fn validate_roots(roots: &[PathBuf]) -> Result<Vec<PathBuf>, AegisError> {
+    if roots.is_empty() {
+        return Err(AegisError::Denied("sin raices que analizar".into()));
+    }
+    let mut out = Vec::new();
+    for r in roots {
+        let c = std::fs::canonicalize(r)
+            .map_err(|e| AegisError::Io(format!("{}: {e}", r.display())))?;
+        if !c.is_dir() {
+            return Err(AegisError::Denied(format!(
+                "{} no es un directorio",
+                c.display()
+            )));
+        }
+        out.push(c);
+    }
+    out.sort();
+    out.dedup();
+    for (i, a) in out.iter().enumerate() {
+        if out
+            .iter()
+            .enumerate()
+            .any(|(j, b)| i != j && a.starts_with(b))
+        {
+            return Err(AegisError::Denied(format!(
+                "raiz anidada en otra: {}",
+                a.display()
+            )));
+        }
+    }
+    Ok(out)
+}
+
+enum Msg {
+    Entry(Entry),
+    Err(ScanError),
+    Skipped,
+}
+
+struct Job {
+    path: PathBuf,
+    depth: u32,
+    /// Volumen de la raiz (solo Unix); 0 = no comprobar.
+    dev: u64,
+}
+
+#[cfg(unix)]
+fn dev_of(md: &std::fs::Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::dev(md)
+}
+#[cfg(not(unix))]
+fn dev_of(_: &std::fs::Metadata) -> u64 {
+    0
+}
+
+#[cfg(unix)]
+fn identity_of(md: &std::fs::Metadata) -> Option<FileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    Some(FileIdentity {
+        volume: md.dev(),
+        file_id: md.ino(),
+    })
+}
+#[cfg(not(unix))]
+fn identity_of(_: &std::fs::Metadata) -> Option<FileIdentity> {
+    None
+}
+
+struct Queue {
+    stack: Mutex<Vec<Job>>,
+    cv: Condvar,
+    /// Directorios encolados o en proceso; 0 = recorrido terminado.
+    pending: AtomicUsize,
+}
+
+fn worker(q: &Queue, tx: std::sync::mpsc::SyncSender<Msg>, cancel: &AtomicBool, one_fs: bool) {
+    loop {
+        let job = {
+            let mut s = q.stack.lock().unwrap();
+            loop {
+                if cancel.load(Relaxed) {
+                    return;
+                }
+                if let Some(j) = s.pop() {
+                    break j;
+                }
+                if q.pending.load(Relaxed) == 0 {
+                    return;
+                }
+                s = q.cv.wait_timeout(s, Duration::from_millis(50)).unwrap().0;
+            }
+        };
+        walk_dir(q, &tx, &job, one_fs);
+        if q.pending.fetch_sub(1, Relaxed) == 1 {
+            q.cv.notify_all();
+        }
+    }
+}
+
+fn walk_dir(q: &Queue, tx: &std::sync::mpsc::SyncSender<Msg>, job: &Job, one_fs: bool) {
+    let err = |path: &Path, e: std::io::Error| {
+        let _ = tx.send(Msg::Err(ScanError {
+            path: path.to_path_buf(),
+            message: e.to_string(),
+        }));
+    };
+    let rd = match std::fs::read_dir(&job.path) {
+        Ok(rd) => rd,
+        Err(e) => return err(&job.path, e), // permisos u otro: se registra y se continua
+    };
+    for de in rd {
+        let de = match de {
+            Ok(d) => d,
+            Err(e) => {
+                err(&job.path, e);
+                continue;
+            }
+        };
+        let path = de.path();
+        // DirEntry::metadata no sigue symlinks.
+        let md = match de.metadata() {
+            Ok(m) => m,
+            Err(e) => {
+                err(&path, e);
+                continue;
+            }
+        };
+        let depth = job.depth + 1;
+        let (kind, logical, alloc) = if is_link_like(&md) {
+            let _ = tx.send(Msg::Skipped);
+            (EntryKind::Link, 0, 0)
+        } else if md.is_dir() {
+            if one_fs && job.dev != 0 && dev_of(&md) != job.dev {
+                let _ = tx.send(Msg::Skipped);
+                continue;
+            }
+            q.pending.fetch_add(1, Relaxed);
+            q.stack.lock().unwrap().push(Job {
+                path: path.clone(),
+                depth,
+                dev: job.dev,
+            });
+            q.cv.notify_one();
+            (EntryKind::Dir, 0, 0)
+        } else {
+            (EntryKind::File, md.len(), allocated_size(&path, &md))
+        };
+        let e = Entry {
+            path,
+            kind,
+            depth,
+            logical_size: logical,
+            allocated_size: alloc,
+            identity: identity_of(&md),
+        };
+        if tx.send(Msg::Entry(e)).is_err() {
+            return; // consumidor termino
+        }
+    }
+}
+
+/// Recorre las raices. `on_batch` recibe entradas en lotes; `on_progress`, metricas cada ~200 ms.
+/// Se detiene pronto si `cancel` pasa a true. Archivos inaccesibles no abortan el analisis.
+pub fn scan(
+    roots: &[PathBuf],
+    opts: &ScanOptions,
+    cancel: &AtomicBool,
+    mut on_batch: impl FnMut(Vec<Entry>),
+    mut on_progress: impl FnMut(&Metrics),
+) -> Result<ScanSummary, AegisError> {
+    let roots = validate_roots(roots)?;
+    let start = Instant::now();
+    let mut m = Metrics::default();
+    let mut errors = Vec::new();
+    let mut batch = Vec::with_capacity(opts.batch_size);
+    let mut last = Instant::now();
+
+    let q = Queue {
+        stack: Mutex::new(Vec::new()),
+        cv: Condvar::new(),
+        pending: AtomicUsize::new(0),
+    };
+    let mut root_entries = Vec::new();
+    for r in &roots {
+        let md = std::fs::symlink_metadata(r)
+            .map_err(|e| AegisError::Io(format!("{}: {e}", r.display())))?;
+        root_entries.push(Entry {
+            path: r.clone(),
+            kind: EntryKind::Dir,
+            depth: 0,
+            logical_size: 0,
+            allocated_size: 0,
+            identity: identity_of(&md),
+        });
+        q.pending.fetch_add(1, Relaxed);
+        q.stack.lock().unwrap().push(Job {
+            path: r.clone(),
+            depth: 0,
+            dev: dev_of(&md),
+        });
+    }
+
+    // Canal acotado: si el consumidor se atrasa, los workers esperan (backpressure).
+    let (tx, rx) = sync_channel::<Msg>(opts.workers * 256);
+    let mut tally = |msg: Msg, m: &mut Metrics, batch: &mut Vec<Entry>| match msg {
+        Msg::Entry(e) => {
+            match e.kind {
+                EntryKind::Dir => m.dirs += 1,
+                EntryKind::File => m.files += 1,
+                EntryKind::Link => {}
+            }
+            m.logical_bytes += e.logical_size;
+            m.allocated_bytes += e.allocated_size;
+            batch.push(e);
+        }
+        Msg::Err(e) => {
+            m.errors += 1;
+            if errors.len() < opts.max_errors {
+                errors.push(e);
+            }
+        }
+        Msg::Skipped => m.skipped += 1,
+    };
+    for e in root_entries {
+        tally(Msg::Entry(e), &mut m, &mut batch);
+    }
+
+    std::thread::scope(|s| {
+        for _ in 0..opts.workers.max(1) {
+            let tx = tx.clone();
+            let q = &q;
+            s.spawn(move || worker(q, tx, cancel, opts.one_filesystem));
+        }
+        drop(tx);
+        for msg in rx {
+            tally(msg, &mut m, &mut batch);
+            if batch.len() >= opts.batch_size {
+                on_batch(std::mem::take(&mut batch));
+            }
+            if last.elapsed() >= Duration::from_millis(200) {
+                last = Instant::now();
+                m.elapsed_ms = start.elapsed().as_millis() as u64;
+                on_progress(&m);
+            }
+        }
+    });
+    if !batch.is_empty() {
+        on_batch(batch);
+    }
+    let secs = start.elapsed().as_secs_f64().max(0.001);
+    m.elapsed_ms = start.elapsed().as_millis() as u64;
+    m.entries_per_sec = ((m.files + m.dirs) as f64 / secs) as u64;
+    on_progress(&m);
+    Ok(ScanSummary {
+        metrics: m,
+        cancelled: cancel.load(Relaxed),
+        errors,
+    })
+}
+
+#[cfg(test)]
+mod tests;

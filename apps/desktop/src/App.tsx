@@ -1,11 +1,13 @@
 import { useEffect } from "react";
 import { useStore, View } from "./store";
 import { Dashboard } from "./views/Dashboard";
+import { Scan } from "./views/Scan";
 import { Settings } from "./views/Settings";
 import "./styles.css";
 
 const NAV: [View, string][] = [
   ["dashboard", "Panel"],
+  ["scan", "Analisis"],
   ["settings", "Configuracion"],
 ];
 
@@ -26,7 +28,7 @@ export function App() {
           </button>
         ))}
       </nav>
-      <main>{view === "dashboard" ? <Dashboard /> : <Settings />}</main>
+      <main>{view === "dashboard" ? <Dashboard /> : view === "scan" ? <Scan /> : <Settings />}</main>
     </div>
   );
 }
