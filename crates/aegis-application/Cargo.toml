@@ -13,8 +13,6 @@ aegis-rules.workspace = true
 aegis-security.workspace = true
 aegis-storage.workspace = true
 aegis-providers.workspace = true
+aegis-scanner.workspace = true
 serde.workspace = true
 serde_json = "1"
-
-[dev-dependencies]
-aegis-scanner.workspace = true
