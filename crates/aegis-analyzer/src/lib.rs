@@ -535,6 +535,31 @@ impl Tree {
         }
     }
 
+    /// After a cleanup emptied `id`: its children go from the tree and its totals become
+    /// the values that are still on disk. The ancestors change by the same difference.
+    // shortcut: the items that stayed (files in use) are not listed as children again; scan
+    // again to see them.
+    pub fn mark_cleaned(&mut self, id: u32, files: u32, logical: u64, allocated: u64) {
+        let Some(n) = self.get(id) else { return };
+        let (df, dl, da, dd) = (
+            n.files.saturating_sub(files),
+            n.logical.saturating_sub(logical),
+            n.allocated.saturating_sub(allocated),
+            n.dirs,
+        );
+        let n = &mut self.nodes[id as usize];
+        (n.files, n.logical, n.allocated, n.dirs, n.kids_len) = (files, logical, allocated, 0, 0);
+        let mut cur = n.parent;
+        while cur != NONE {
+            let a = &mut self.nodes[cur as usize];
+            a.files = a.files.saturating_sub(df);
+            a.logical = a.logical.saturating_sub(dl);
+            a.allocated = a.allocated.saturating_sub(da);
+            a.dirs = a.dirs.saturating_sub(dd);
+            cur = a.parent;
+        }
+    }
+
     /// Disk bytes below `id` (or of `id` itself) that belong to files with other hard links.
     /// Deleting them does not free that space.
     pub fn shared_allocated(&self, id: u32) -> u64 {
