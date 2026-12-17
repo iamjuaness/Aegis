@@ -40,7 +40,6 @@ jobs:
           releaseName: Aegis ${{ github.ref_name }}
           releaseDraft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
-          includeUpdaterJson: true
       - name: Portable (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
@@ -50,23 +49,28 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # alpha/beta: copia latest.json a una release rodante que la app consulta segun el canal elegido.
-  channel-feed:
+  # latest.json se arma aqui (no con tauri-action: dos jobs en paralelo se pisan el asset).
+  # alpha/beta ademas lo copian a una release rodante que la app consulta segun el canal.
+  feed:
     needs: build
-    if: contains(github.ref_name, '-')
     runs-on: ubuntu-22.04
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+      REPO: ${{ github.repository }}
     steps:
-      - name: Publicar latest.json del canal
+      - name: Generar y publicar latest.json
         run: |
-          case "${{ github.ref_name }}" in
+          V="${TAG#v}"
+          gh release download "$TAG" -R "$REPO" -p '*.sig'
+          B="https://github.com/$REPO/releases/download/$TAG"
+          jq -n --arg v "$V" --arg d "$(date -u +%FT%TZ)"             --arg wu "$B/Aegis_${V}_x64-setup.exe" --arg ws "$(cat Aegis_${V}_x64-setup.exe.sig)"             --arg lu "$B/Aegis_${V}_amd64.AppImage" --arg ls "$(cat Aegis_${V}_amd64.AppImage.sig)"             '{version:$v,pub_date:$d,notes:"",platforms:{"windows-x86_64":{signature:$ws,url:$wu},"linux-x86_64":{signature:$ls,url:$lu}}}' > latest.json
+          gh release upload "$TAG" latest.json -R "$REPO" --clobber
+          case "$TAG" in
             *-alpha*) CH=alpha ;;
             *-beta*) CH=beta ;;
-            *) echo "prerelease sin canal conocido"; exit 1 ;;
+            *-*) echo "prerelease sin canal conocido"; exit 1 ;;
+            *) exit 0 ;;
           esac
-          gh release download "${{ github.ref_name }}" -R "${{ github.repository }}" -p latest.json
-          gh release view "updates-$CH" -R "${{ github.repository }}" >/dev/null 2>&1 || \
-            gh release create "updates-$CH" -R "${{ github.repository }}" --prerelease \
-              --title "Feed $CH (automatico)" --notes "Feed de actualizaciones del canal $CH. No descargar."
-          gh release upload "updates-$CH" latest.json -R "${{ github.repository }}" --clobber
+          gh release view "updates-$CH" -R "$REPO" >/dev/null 2>&1 ||             gh release create "updates-$CH" -R "$REPO" --prerelease               --title "Feed $CH (automatico)" --notes "Feed de actualizaciones del canal $CH. No descargar."
+          gh release upload "updates-$CH" latest.json -R "$REPO" --clobber
