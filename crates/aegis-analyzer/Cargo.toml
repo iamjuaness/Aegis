@@ -6,3 +6,5 @@ license.workspace = true
 
 [dependencies]
 aegis-core.workspace = true
+aegis-scanner.workspace = true
+serde.workspace = true

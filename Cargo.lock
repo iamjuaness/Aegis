@@ -13,6 +13,8 @@ name = "aegis-analyzer"
 version = "0.1.0-alpha.4"
 dependencies = [
  "aegis-core",
+ "aegis-scanner",
+ "serde",
 ]
 
 [[package]]
@@ -42,6 +44,7 @@ dependencies = [
 name = "aegis-desktop"
 version = "0.1.0-alpha.4"
 dependencies = [
+ "aegis-analyzer",
  "aegis-core",
  "aegis-platform",
  "aegis-scanner",
