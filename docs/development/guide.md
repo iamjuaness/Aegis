@@ -8,6 +8,7 @@
 cd apps/desktop && pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
+On Windows, Aegis always runs as administrator. Start `pnpm tauri dev` from a terminal that runs as administrator. Without it, Windows refuses to start the app (error 740). The desktop crate has no test binary for the same reason.
 
 ## Structure
 | Crate | Task |
