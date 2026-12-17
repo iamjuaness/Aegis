@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "apps/desktop/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.80"
+
+[workspace.dependencies]
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+aegis-core = { path = "crates/aegis-core" }
+aegis-security = { path = "crates/aegis-security" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
