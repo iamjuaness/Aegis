@@ -1,0 +1,284 @@
+# Windows applications: detection, caches, temporary files and residual data.
+
+[[app]]
+id = "chrome"
+name = "Google Chrome"
+os = "windows"
+paths = ["{program_files}/Google/Chrome/Application/chrome.exe", "{program_files_x86}/Google/Chrome/Application/chrome.exe", "{local_app_data}/Google/Chrome/Application/chrome.exe"]
+processes = ["chrome.exe"]
+
+[[app]]
+id = "edge"
+name = "Microsoft Edge"
+os = "windows"
+paths = ["{program_files_x86}/Microsoft/Edge/Application/msedge.exe", "{program_files}/Microsoft/Edge/Application/msedge.exe"]
+processes = ["msedge.exe"]
+
+[[app]]
+id = "brave"
+name = "Brave"
+os = "windows"
+paths = ["{program_files}/BraveSoftware/Brave-Browser/Application/brave.exe", "{local_app_data}/BraveSoftware/Brave-Browser/Application/brave.exe"]
+processes = ["brave.exe"]
+
+[[app]]
+id = "firefox"
+name = "Mozilla Firefox"
+os = "windows"
+paths = ["{program_files}/Mozilla Firefox/firefox.exe", "{program_files_x86}/Mozilla Firefox/firefox.exe"]
+processes = ["firefox.exe"]
+
+[[app]]
+id = "discord"
+name = "Discord"
+os = "windows"
+paths = ["{local_app_data}/Discord/Update.exe"]
+processes = ["discord.exe"]
+
+[[app]]
+id = "spotify"
+name = "Spotify"
+os = "windows"
+paths = ["{app_data}/Spotify/Spotify.exe", "{local_app_data}/Microsoft/WindowsApps/Spotify.exe"]
+processes = ["spotify.exe"]
+
+[[rule]]
+id = "win.browser.chrome-cache"
+version = 1
+provider = "browser"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+app = "chrome"
+close_app = true
+name = { en = "Chrome cache", es = "Caché de Chrome" }
+reason = { en = "Copies of web pages, scripts and images. Chrome downloads them again when it needs them. Close Chrome first.", es = "Copias de páginas, scripts e imágenes. Chrome las descarga de nuevo cuando las necesita. Cierra Chrome antes." }
+locations = ["{local_app_data}/Google/Chrome/User Data/*/Cache", "{local_app_data}/Google/Chrome/User Data/*/Code Cache", "{local_app_data}/Google/Chrome/User Data/*/GPUCache"]
+examples = ["{local_app_data}/Google/Chrome/User Data/Default/Cache", "{local_app_data}/Google/Chrome/User Data/Profile 1/Code Cache"]
+counter_examples = ["{local_app_data}/Google/Chrome/User Data/Default/History", "{local_app_data}/Google/Chrome/User Data/Cache"]
+
+[[rule]]
+id = "win.browser.edge-cache"
+version = 1
+provider = "browser"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+app = "edge"
+close_app = true
+name = { en = "Edge cache", es = "Caché de Edge" }
+reason = { en = "Copies of web pages, scripts and images. Edge downloads them again when it needs them. Close Edge first.", es = "Copias de páginas, scripts e imágenes. Edge las descarga de nuevo cuando las necesita. Cierra Edge antes." }
+locations = ["{local_app_data}/Microsoft/Edge/User Data/*/Cache", "{local_app_data}/Microsoft/Edge/User Data/*/Code Cache", "{local_app_data}/Microsoft/Edge/User Data/*/GPUCache"]
+examples = ["{local_app_data}/Microsoft/Edge/User Data/Default/Cache", "{local_app_data}/Microsoft/Edge/User Data/Profile 1/Code Cache"]
+counter_examples = ["{local_app_data}/Microsoft/Edge/User Data/Default/History", "{local_app_data}/Microsoft/Edge/User Data/Cache"]
+
+[[rule]]
+id = "win.browser.brave-cache"
+version = 1
+provider = "browser"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+app = "brave"
+close_app = true
+name = { en = "Brave cache", es = "Caché de Brave" }
+reason = { en = "Copies of web pages, scripts and images. Brave downloads them again when it needs them. Close Brave first.", es = "Copias de páginas, scripts e imágenes. Brave las descarga de nuevo cuando las necesita. Cierra Brave antes." }
+locations = ["{local_app_data}/BraveSoftware/Brave-Browser/User Data/*/Cache", "{local_app_data}/BraveSoftware/Brave-Browser/User Data/*/Code Cache", "{local_app_data}/BraveSoftware/Brave-Browser/User Data/*/GPUCache"]
+examples = ["{local_app_data}/BraveSoftware/Brave-Browser/User Data/Default/Cache", "{local_app_data}/BraveSoftware/Brave-Browser/User Data/Profile 1/Code Cache"]
+counter_examples = ["{local_app_data}/BraveSoftware/Brave-Browser/User Data/Default/History", "{local_app_data}/BraveSoftware/Brave-Browser/User Data/Cache"]
+
+[[rule]]
+id = "win.browser.firefox-cache"
+version = 1
+provider = "browser"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+app = "firefox"
+close_app = true
+name = { en = "Firefox cache", es = "Caché de Firefox" }
+reason = { en = "Copies of web pages, scripts and images. Firefox downloads them again when it needs them. Close Firefox first.", es = "Copias de páginas, scripts e imágenes. Firefox las descarga de nuevo cuando las necesita. Cierra Firefox antes." }
+locations = ["{local_app_data}/Mozilla/Firefox/Profiles/*/cache2", "{local_app_data}/Mozilla/Firefox/Profiles/*/startupCache"]
+examples = ["{local_app_data}/Mozilla/Firefox/Profiles/abc.default/cache2"]
+counter_examples = ["{app_data}/Mozilla/Firefox/Profiles/abc.default/places.sqlite"]
+
+[[rule]]
+id = "win.app.discord-cache"
+version = 1
+provider = "application"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+app = "discord"
+close_app = true
+name = { en = "Discord cache", es = "Caché de Discord" }
+reason = { en = "Images and files that Discord downloads again when it needs them. Close Discord first.", es = "Imágenes y archivos que Discord descarga de nuevo cuando los necesita. Cierra Discord antes." }
+locations = ["{app_data}/discord/Cache", "{app_data}/discord/Code Cache", "{app_data}/discord/GPUCache"]
+examples = ["{app_data}/discord/Cache"]
+counter_examples = ["{app_data}/discord/Local Storage"]
+
+[[rule]]
+id = "win.app.spotify-cache"
+version = 1
+provider = "application"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "medium"
+method = "direct_delete"
+confidence = 85
+app = "spotify"
+when = "installed"
+close_app = true
+name = { en = "Spotify cache", es = "Caché de Spotify" }
+reason = { en = "Songs and images that Spotify keeps to play them faster. Downloaded music for offline use can be in this folder too. Close Spotify first.", es = "Canciones e imágenes que Spotify guarda para reproducirlas más rápido. La música descargada sin conexión también puede estar aquí. Cierra Spotify antes." }
+locations = ["{local_app_data}/Spotify/Storage", "{local_app_data}/Spotify/Data"]
+examples = ["{local_app_data}/Spotify/Storage"]
+counter_examples = ["{app_data}/Spotify/prefs"]
+
+[[rule]]
+id = "win.app.user-temp"
+version = 1
+provider = "application"
+os = "windows"
+kind = "temporary"
+safety = "Conditional"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+name = { en = "Temporary files", es = "Archivos temporales" }
+reason = { en = "Files that programs create for a short time. Files in use are skipped during the cleanup.", es = "Archivos que los programas crean por poco tiempo. Los archivos en uso se omiten durante la limpieza." }
+locations = ["{temp}"]
+examples = ["{temp}/setup.log"]
+counter_examples = ["{local_app_data}/Temporary"]
+
+[[rule]]
+id = "win.app.crash-dumps"
+version = 1
+provider = "application"
+os = "windows"
+kind = "temporary"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+name = { en = "Crash dumps", es = "Volcados de fallos" }
+reason = { en = "Memory copies that Windows saves when a program stops working. They help only to debug that failure.", es = "Copias de memoria que Windows guarda cuando un programa deja de funcionar. Solo sirven para depurar ese fallo." }
+locations = ["{local_app_data}/CrashDumps"]
+examples = ["{local_app_data}/CrashDumps/app.exe.123.dmp"]
+
+[[rule]]
+id = "win.app.shader-cache"
+version = 1
+provider = "application"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+name = { en = "Graphics shader cache", es = "Caché de sombreadores gráficos" }
+reason = { en = "Compiled shaders of DirectX and of the graphics driver. Games create them again; the first start can be slower.", es = "Sombreadores compilados de DirectX y del controlador gráfico. Los juegos los crean de nuevo; el primer inicio puede ser más lento." }
+locations = ["{local_app_data}/D3DSCache", "{local_app_data}/NVIDIA/DXCache", "{local_app_data}/NVIDIA/GLCache", "{local_app_data}/AMD/DxCache"]
+examples = ["{local_app_data}/D3DSCache/abc"]
+counter_examples = ["{local_app_data}/NVIDIA/Other"]
+
+[[rule]]
+id = "win.orphan.chrome"
+version = 1
+provider = "orphan-data"
+os = "windows"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "chrome"
+when = "uninstalled"
+name = { en = "Google Chrome data (not installed)", es = "Datos de Google Chrome (no instalado)" }
+reason = { en = "Google Chrome is not installed and is not running, but its data folder is still here. It can hold profiles, passwords or downloads: check it before you remove it.", es = "Google Chrome no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener perfiles, contraseñas o descargas: revísala antes de quitarla." }
+locations = ["{local_app_data}/Google/Chrome"]
+examples = ["{local_app_data}/Google/Chrome"]
+
+[[rule]]
+id = "win.orphan.brave"
+version = 1
+provider = "orphan-data"
+os = "windows"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "brave"
+when = "uninstalled"
+name = { en = "Brave data (not installed)", es = "Datos de Brave (no instalado)" }
+reason = { en = "Brave is not installed and is not running, but its data folder is still here. It can hold profiles, passwords or downloads: check it before you remove it.", es = "Brave no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener perfiles, contraseñas o descargas: revísala antes de quitarla." }
+locations = ["{local_app_data}/BraveSoftware/Brave-Browser"]
+examples = ["{local_app_data}/BraveSoftware/Brave-Browser"]
+
+[[rule]]
+id = "win.orphan.firefox"
+version = 1
+provider = "orphan-data"
+os = "windows"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "firefox"
+when = "uninstalled"
+name = { en = "Firefox data (not installed)", es = "Datos de Firefox (no instalado)" }
+reason = { en = "Firefox is not installed and is not running, but its data folder is still here. It can hold profiles, passwords or downloads: check it before you remove it.", es = "Firefox no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener perfiles, contraseñas o descargas: revísala antes de quitarla." }
+locations = ["{app_data}/Mozilla/Firefox", "{local_app_data}/Mozilla/Firefox"]
+examples = ["{app_data}/Mozilla/Firefox"]
+
+[[rule]]
+id = "win.orphan.discord"
+version = 1
+provider = "orphan-data"
+os = "windows"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "discord"
+when = "uninstalled"
+name = { en = "Discord data (not installed)", es = "Datos de Discord (no instalado)" }
+reason = { en = "Discord is not installed and is not running, but its data folder is still here. It can hold profiles, passwords or downloads: check it before you remove it.", es = "Discord no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener perfiles, contraseñas o descargas: revísala antes de quitarla." }
+locations = ["{app_data}/discord", "{local_app_data}/Discord"]
+examples = ["{app_data}/discord"]
+
+[[rule]]
+id = "win.orphan.spotify"
+version = 1
+provider = "orphan-data"
+os = "windows"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "spotify"
+when = "uninstalled"
+name = { en = "Spotify data (not installed)", es = "Datos de Spotify (no instalado)" }
+reason = { en = "Spotify is not installed and is not running, but its data folder is still here. It can hold profiles, passwords or downloads: check it before you remove it.", es = "Spotify no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener perfiles, contraseñas o descargas: revísala antes de quitarla." }
+locations = ["{app_data}/Spotify", "{local_app_data}/Spotify"]
+examples = ["{app_data}/Spotify"]

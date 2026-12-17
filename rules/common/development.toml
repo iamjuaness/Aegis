@@ -1,0 +1,113 @@
+# Development provider: caches of package managers and build tools.
+
+[[rule]]
+id = "dev.npm-cache.windows"
+version = 1
+provider = "development"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+name = { en = "npm cache", es = "Caché de npm" }
+reason = { en = "Packages that npm downloaded. npm downloads them again when a project needs them.", es = "Paquetes que npm descargó. npm los descarga de nuevo cuando un proyecto los necesita." }
+locations = ["{local_app_data}/npm-cache"]
+examples = ["{local_app_data}/npm-cache/_cacache"]
+counter_examples = ["{app_data}/npm"]
+
+[[rule]]
+id = "dev.npm-cache.linux"
+version = 1
+provider = "development"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+name = { en = "npm cache", es = "Caché de npm" }
+reason = { en = "Packages that npm downloaded. npm downloads them again when a project needs them.", es = "Paquetes que npm descargó. npm los descarga de nuevo cuando un proyecto los necesita." }
+locations = ["{home}/.npm/_cacache"]
+examples = ["{home}/.npm/_cacache/index-v5"]
+counter_examples = ["{home}/.npm/_logs"]
+
+[[rule]]
+id = "dev.pnpm-cache.windows"
+version = 1
+provider = "development"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+name = { en = "pnpm cache", es = "Caché de pnpm" }
+reason = { en = "Package metadata that pnpm keeps. It does not include the package store.", es = "Metadatos de paquetes que pnpm guarda. No incluye el almacén de paquetes." }
+locations = ["{local_app_data}/pnpm-cache"]
+examples = ["{local_app_data}/pnpm-cache/metadata-v1.3"]
+counter_examples = ["{local_app_data}/pnpm/store"]
+
+[[rule]]
+id = "dev.pnpm-cache.linux"
+version = 1
+provider = "development"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+name = { en = "pnpm cache", es = "Caché de pnpm" }
+reason = { en = "Package metadata that pnpm keeps. It does not include the package store.", es = "Metadatos de paquetes que pnpm guarda. No incluye el almacén de paquetes." }
+locations = ["{cache}/pnpm"]
+examples = ["{cache}/pnpm/metadata-v1.3"]
+counter_examples = ["{data}/pnpm/store"]
+
+[[rule]]
+id = "dev.pip-cache.windows"
+version = 1
+provider = "development"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+name = { en = "pip cache", es = "Caché de pip" }
+reason = { en = "Packages that pip downloaded or built. pip gets them again when it needs them.", es = "Paquetes que pip descargó o compiló. pip los obtiene de nuevo cuando los necesita." }
+locations = ["{local_app_data}/pip/cache"]
+examples = ["{local_app_data}/pip/cache/http-v2"]
+counter_examples = ["{local_app_data}/pip"]
+
+[[rule]]
+id = "dev.pip-cache.linux"
+version = 1
+provider = "development"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+name = { en = "pip cache", es = "Caché de pip" }
+reason = { en = "Packages that pip downloaded or built. pip gets them again when it needs them.", es = "Paquetes que pip descargó o compiló. pip los obtiene de nuevo cuando los necesita." }
+locations = ["{cache}/pip"]
+examples = ["{cache}/pip/wheels"]
+counter_examples = ["{config}/pip"]
+
+[[rule]]
+id = "dev.cargo-cache"
+version = 1
+provider = "development"
+os = "any"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+name = { en = "Cargo cache", es = "Caché de Cargo" }
+reason = { en = "Crates that Cargo downloaded and unpacked. Cargo downloads them again on the next build.", es = "Crates que Cargo descargó y descomprimió. Cargo los descarga de nuevo en la próxima compilación." }
+locations = ["{home}/.cargo/registry/cache", "{home}/.cargo/registry/src", "{home}/.cargo/git/checkouts"]
+examples = ["{home}/.cargo/registry/cache/index.crates.io-6f17d22bba15001f"]
+counter_examples = ["{home}/.cargo/bin", "{home}/.cargo/registry/index"]

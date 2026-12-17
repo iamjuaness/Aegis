@@ -1,0 +1,33 @@
+# Linux System provider: protected components (spec 4.2).
+
+[[rule]]
+id = "linux.system.os"
+version = 1
+provider = "linux-system"
+os = "linux"
+kind = "protected"
+safety = "Protected"
+risk = "high"
+method = "none"
+confidence = 100
+name = { en = "Operating system", es = "Sistema operativo" }
+reason = { en = "Boot files, programs, libraries and system settings. The package manager owns them.", es = "Archivos de arranque, programas, bibliotecas y configuración del sistema. Los administra el gestor de paquetes." }
+locations = ["/boot", "/bin", "/sbin", "/lib", "/lib64", "/usr", "/etc", "/dev", "/proc", "/sys", "/root"]
+examples = ["/usr/lib/libc.so.6", "/boot/efi"]
+counter_examples = ["/home/u", "/opt/app"]
+
+[[rule]]
+id = "linux.system.state"
+version = 1
+provider = "linux-system"
+os = "linux"
+kind = "protected"
+safety = "Protected"
+risk = "high"
+method = "none"
+confidence = 100
+name = { en = "System state", es = "Estado del sistema" }
+reason = { en = "Databases of services and packages, the system journal and the swap file.", es = "Bases de datos de servicios y paquetes, el registro del sistema y el archivo de intercambio." }
+locations = ["/var/lib", "/var/log/journal", "/swapfile"]
+examples = ["/var/lib/dpkg", "/swapfile"]
+counter_examples = ["/var/cache"]

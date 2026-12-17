@@ -21,7 +21,13 @@ dependencies = [
 name = "aegis-application"
 version = "0.1.0-alpha.5"
 dependencies = [
+ "aegis-analyzer",
  "aegis-core",
+ "aegis-platform",
+ "aegis-rules",
+ "aegis-scanner",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -45,6 +51,7 @@ name = "aegis-desktop"
 version = "0.1.0-alpha.5"
 dependencies = [
  "aegis-analyzer",
+ "aegis-application",
  "aegis-core",
  "aegis-platform",
  "aegis-scanner",
@@ -88,6 +95,8 @@ name = "aegis-rules"
 version = "0.1.0-alpha.5"
 dependencies = [
  "aegis-core",
+ "serde",
+ "toml 0.8.2",
 ]
 
 [[package]]
