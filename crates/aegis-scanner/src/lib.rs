@@ -58,11 +58,16 @@ pub struct Metrics {
     pub entries_per_sec: u64,
 }
 
+#[cfg(any(windows, test))]
+mod mft;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ScanSummary {
     pub metrics: Metrics,
     pub cancelled: bool,
     pub errors: Vec<ScanError>,
+    /// How the scan ran, when it matters: the reason why the MFT was not used.
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -73,6 +78,9 @@ pub struct ScanOptions {
     pub batch_size: usize,
     /// Maximo de errores detallados guardados; el contador total no se limita.
     pub max_errors: usize,
+    /// Windows: read the MFT of a whole NTFS volume (fast, needs administrator rights). When it
+    /// is not possible, the scan walks the folders.
+    pub use_mft: bool,
 }
 
 impl Default for ScanOptions {
@@ -82,6 +90,7 @@ impl Default for ScanOptions {
             one_filesystem: true,
             batch_size: 1000,
             max_errors: 1000,
+            use_mft: true,
         }
     }
 }
@@ -276,6 +285,23 @@ fn walk_dir(q: &Queue, tx: &std::sync::mpsc::SyncSender<Msg>, job: &Job, one_fs:
     }
 }
 
+/// The drive letter when the only root is the root folder of a volume (`\\?\C:\`).
+#[cfg(windows)]
+fn volume_letter(roots: &[PathBuf]) -> Option<char> {
+    use std::path::{Component, Prefix};
+    let [r] = roots else { return None };
+    let mut c = r.components();
+    let (Some(Component::Prefix(p)), Some(Component::RootDir), None) =
+        (c.next(), c.next(), c.next())
+    else {
+        return None;
+    };
+    match p.kind() {
+        Prefix::VerbatimDisk(d) | Prefix::Disk(d) => Some(d as char),
+        _ => None,
+    }
+}
+
 fn stamp(m: &mut Metrics, start: Instant) {
     let secs = start.elapsed().as_secs_f64().max(0.001);
     m.elapsed_ms = start.elapsed().as_millis() as u64;
@@ -292,6 +318,23 @@ pub fn scan(
     mut on_progress: impl FnMut(&Metrics),
 ) -> Result<ScanSummary, AegisError> {
     let roots = validate_roots(roots)?;
+    #[allow(unused_mut)]
+    let mut note = None;
+    #[cfg(windows)]
+    if let Some(letter) = opts.use_mft.then(|| volume_letter(&roots)).flatten() {
+        let r = mft::scan_volume(
+            letter,
+            roots[0].clone(),
+            opts.batch_size,
+            cancel,
+            &mut on_batch,
+            &mut on_progress,
+        );
+        match r {
+            Ok(summary) => return Ok(summary),
+            Err(e) => note = Some(format!("The MFT was not used: {e}")),
+        }
+    }
     let start = Instant::now();
     let mut m = Metrics::default();
     let mut errors = Vec::new();
@@ -383,6 +426,7 @@ pub fn scan(
         metrics: m,
         cancelled: cancel.load(Relaxed),
         errors,
+        note,
     })
 }
 

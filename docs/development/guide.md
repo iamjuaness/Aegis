@@ -51,7 +51,15 @@ Findings on Windows 11, 8 cores, `C:\Windows` (797k entries):
 - 87% of the CPU time is kernel time (directory opens and file system filters). Code in Aegis is not the limit.
 - Filling the analyzer tree adds less than 1 second.
 - One message and one lock for each directory, instead of for each entry, gave no measurable gain. It was not kept.
-- The next large gain needs a different method: read the NTFS master file table. It needs administrator rights.
+- The walk is not fast enough for a whole disk: 38 seconds for `C:\` (3.5 million entries).
+
+### MFT scan (Windows)
+A scan of a whole NTFS volume reads the master file table (MFT) in blocks of 8 MB. It does not open the folders. `C:\` takes 8 seconds on the same computer. It needs administrator rights. When it cannot run, the scan walks the folders. `ScanSummary.note` tells why, and the log shows it.
+- On this computer a read of the volume `\\.\C:` fails with error 50 (not supported). The scan then reads the disk (`\\.\PhysicalDriveN`) at the offset of the volume. This works only for a volume on one disk.
+- The call `FSCTL_GET_NTFS_FILE_RECORD` works, but it takes 95 seconds for `C:\`. Do not use it.
+- The result has the same files, folders and sizes as the walk for a folder that nobody changes (checked for the development and Downloads folders). It also lists the system files of NTFS (`$MFT` and others), so the total is a little larger.
+- Run `cargo run --release -p aegis-scanner --example bench -- C:\ 8 walk` to force the walk. Without `walk` the example uses the MFT when the terminal runs as administrator.
+- A scan of a folder (not a whole volume) still walks the folders.
 
 ## Language
 Write code comments, commit messages and documents in ASD-STE100 English. The UI has English as the base language. Add every new text to both languages in `apps/desktop/src/i18n.ts`.
