@@ -40,6 +40,7 @@ jobs:
           releaseName: Aegis ${{ github.ref_name }}
           releaseDraft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
+          includeUpdaterJson: false
       - name: Portable (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
