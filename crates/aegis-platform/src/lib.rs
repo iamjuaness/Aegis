@@ -108,6 +108,54 @@ impl Platform for NativePlatform {
     }
 }
 
+/// Known folders of this user and system, by the names that the rule catalog uses.
+/// Paths are canonical, like the scanner roots. A folder that is not known is left out.
+pub fn known_folders() -> Vec<(&'static str, PathBuf)> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let mut v = vec![
+        ("home", dirs::home_dir()),
+        ("cache", dirs::cache_dir()),
+        ("config", dirs::config_dir()),
+        ("data", dirs::data_dir()),
+        ("temp", Some(std::env::temp_dir())),
+    ];
+    if cfg!(windows) {
+        v.extend([
+            ("local_app_data", dirs::data_local_dir()),
+            ("app_data", dirs::data_dir()),
+            ("windows", env("SystemRoot")),
+            ("program_files", env("ProgramFiles")),
+            ("program_files_x86", env("ProgramFiles(x86)")),
+            ("program_data", env("ProgramData")),
+            // "C:" alone means the current folder of drive C. Add the separator.
+            (
+                "system_drive",
+                env("SystemDrive").map(|d| {
+                    let mut s = d.into_os_string();
+                    s.push("\\");
+                    PathBuf::from(s)
+                }),
+            ),
+        ]);
+    }
+    v.into_iter()
+        .filter_map(|(k, p)| {
+            let p = p?;
+            Some((k, std::fs::canonicalize(&p).unwrap_or(p)))
+        })
+        .collect()
+}
+
+/// Lowercase names of the running processes.
+pub fn running_processes() -> std::collections::HashSet<String> {
+    let mut s = sysinfo::System::new();
+    s.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    s.processes()
+        .values()
+        .map(|p| p.name().to_string_lossy().to_lowercase())
+        .collect()
+}
+
 /// Atributo de reparse point (symlinks, junctions, placeholders de nube): el scanner no los sigue.
 #[cfg(windows)]
 pub fn is_link_like(md: &std::fs::Metadata) -> bool {
@@ -190,6 +238,16 @@ mod tests {
         // Un reemplazo debe ser detectable (spec: IdentityChanged); un inodo reciclado seria falso negativo.
         assert_ne!(before, p.file_identity(&a).unwrap());
         std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn finds_folders_and_processes() {
+        let f = known_folders();
+        let home = &f.iter().find(|(k, _)| *k == "home").unwrap().1;
+        assert!(home.is_absolute());
+        // Linux cuts process names to 15 characters, so do not look for this test by name.
+        let procs = running_processes();
+        assert!(!procs.is_empty() && procs.iter().all(|p| *p == p.to_lowercase()));
     }
 
     #[test]
