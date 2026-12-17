@@ -240,6 +240,12 @@ fn walk_dir(q: &Queue, tx: &std::sync::mpsc::SyncSender<Msg>, job: &Job, one_fs:
     }
 }
 
+fn stamp(m: &mut Metrics, start: Instant) {
+    let secs = start.elapsed().as_secs_f64().max(0.001);
+    m.elapsed_ms = start.elapsed().as_millis() as u64;
+    m.entries_per_sec = ((m.files + m.dirs) as f64 / secs) as u64;
+}
+
 /// Recorre las raices. `on_batch` recibe entradas en lotes; `on_progress`, metricas cada ~200 ms.
 /// Se detiene pronto si `cancel` pasa a true. Archivos inaccesibles no abortan el analisis.
 pub fn scan(
@@ -320,7 +326,7 @@ pub fn scan(
             }
             if last.elapsed() >= Duration::from_millis(200) {
                 last = Instant::now();
-                m.elapsed_ms = start.elapsed().as_millis() as u64;
+                stamp(&mut m, start);
                 on_progress(&m);
             }
         }
@@ -328,9 +334,7 @@ pub fn scan(
     if !batch.is_empty() {
         on_batch(batch);
     }
-    let secs = start.elapsed().as_secs_f64().max(0.001);
-    m.elapsed_ms = start.elapsed().as_millis() as u64;
-    m.entries_per_sec = ((m.files + m.dirs) as f64 / secs) as u64;
+    stamp(&mut m, start);
     on_progress(&m);
     Ok(ScanSummary {
         metrics: m,
