@@ -18,7 +18,7 @@ type State = {
   scanning: boolean;
   scanRoot: string;
   progress: Metrics | null;
-  result: { status: string; data: ScanResult } | null;
+  result: { id: number; status: string; data: ScanResult } | null;
   scan: (root: string) => Promise<void>;
   go: (v: View) => void;
   init: () => Promise<void>;
@@ -59,8 +59,8 @@ export const useStore = create<State>((set, get) => ({
       if (k === "language") set({ lang: v as Lang });
     });
     await onEvent("aegis://scan-progress", (progress) => set({ progress }));
-    await onEvent("aegis://scan-done", ([, status, data]) =>
-      set({ scanning: false, result: { status, data }, progress: data.metrics ?? get().progress }),
+    await onEvent("aegis://scan-done", ([id, status, data]) =>
+      set({ scanning: false, result: { id, status, data }, progress: data.metrics ?? get().progress }),
     );
     await get().checkUpdate(); // busqueda automatica al abrir la app
   },

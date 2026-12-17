@@ -1,16 +1,21 @@
 import { open } from "@tauri-apps/plugin-dialog";
+import { useEffect, useState } from "react";
 import { fmtBytes, fmtNum } from "../i18n";
-import { ipc } from "../ipc";
+import { ipc, Row } from "../ipc";
 import { useStore, useT } from "../store";
-
-// Windows canonical paths start with \\?\. Do not show this prefix to the user.
-const plain = (p: string) => p.replace(/^\\\\\?\\/, "");
+import { Analyzer, plain } from "./Analyzer";
 
 export function Scan() {
   const { scanning, scanRoot, progress: m, result, status, scan } = useStore();
   const { t, lang } = useT();
   const s = t.scan;
   const n = (x: number) => fmtNum(x, lang);
+  const [root, setRoot] = useState<Row | null>(null);
+  // Ask the backend: its tree outlives a page reload. No tree gives an error.
+  useEffect(() => {
+    setRoot(null);
+    if (!scanning) ipc.roots().then((r) => setRoot(r[0] ?? null), () => setRoot(null));
+  }, [result, scanning]);
 
   const pick = async () => {
     const dir = await open({ directory: true, multiple: false });
@@ -45,6 +50,7 @@ export function Scan() {
               : s.failed(result.data.error ?? "")}
         </p>
       )}
+      {root && <Analyzer key={`${result?.id}-${root.id}`} root={root} partial={result?.status === "Cancelled"} />}
       {!!result?.data.errors?.length && (
         <details>
           <summary>{s.inaccessible(result.data.errors.length)}</summary>

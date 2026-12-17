@@ -28,6 +28,48 @@ export type Metrics = {
   elapsed_ms: number;
   entries_per_sec: number;
 };
+export type Kind = "File" | "Dir" | "Link";
+export type Category = "images" | "video" | "audio" | "documents" | "archives" | "code" | "executables" | "system" | "other";
+export const CATEGORIES: Category[] = ["images", "video", "audio", "documents", "archives", "code", "executables", "system", "other"];
+export type Metric = "allocated" | "logical" | "count";
+export type SortKey = "name" | "ext" | "logical" | "allocated" | "count";
+export type Row = {
+  id: number;
+  name: string;
+  kind: Kind;
+  ext: string | null;
+  logical: number;
+  allocated: number;
+  files: number;
+  dirs: number;
+  has_children: boolean;
+  rel: string | null;
+};
+export type Page = { total: number; rows: Row[] };
+export type Query = {
+  node: number;
+  search?: string;
+  exts?: string[];
+  category?: Category | null;
+  min_size?: number;
+  dirs_only?: boolean;
+  sort?: SortKey;
+  asc?: boolean;
+  offset?: number;
+  limit: number;
+};
+export type TreemapNode = { id: number | null; name: string; kind: Kind; category: Category | null; value: number; children: TreemapNode[] };
+export type ExtStat = { ext: string; category: Category; files: number; logical: number; allocated: number };
+export type CatStat = { category: Category; files: number; logical: number; allocated: number };
+export type Stats = { extensions: ExtStat[]; categories: CatStat[] };
+export type Details = {
+  row: Row;
+  path: string;
+  ancestors: [number, string][];
+  modified: number | null;
+  created: number | null;
+  readonly: boolean | null;
+};
 export type ScanResult = { metrics?: Metrics; cancelled?: boolean; errors?: { path: string; message: string }[]; error?: string };
 
 // Unica puerta al backend: comandos y eventos tipados.
@@ -39,6 +81,12 @@ export const ipc = {
   startScan: (roots: string[]) => invoke<number>("start_scan", { roots }),
   cancelScan: () => invoke<void>("cancel_scan"),
   installUpdate: (channel: Channel) => invoke<void>("install_update", { channel }),
+  roots: () => invoke<Row[]>("analyzer_get_roots"),
+  tree: (query: Query) => invoke<Page>("analyzer_get_tree", { query }),
+  treemap: (node: number, depth: number, maxItems: number, metric: Metric) =>
+    invoke<TreemapNode>("analyzer_get_treemap", { node, depth, maxItems, metric }),
+  stats: (node: number) => invoke<Stats>("analyzer_get_extensions", { node }),
+  details: (node: number) => invoke<Details>("analyzer_get_details", { node }),
 };
 
 type Events = {
