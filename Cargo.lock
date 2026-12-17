@@ -10,28 +10,28 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aegis-analyzer"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aegis-core",
 ]
 
 [[package]]
 name = "aegis-application"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aegis-core",
 ]
 
 [[package]]
 name = "aegis-cleaner"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aegis-core",
 ]
 
 [[package]]
 name = "aegis-core"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-desktop"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aegis-core",
  "aegis-security",
@@ -52,56 +52,56 @@ dependencies = [
 
 [[package]]
 name = "aegis-filesystem"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aegis-core",
 ]
 
 [[package]]
 name = "aegis-platform"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aegis-core",
 ]
 
 [[package]]
 name = "aegis-providers"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aegis-core",
 ]
 
 [[package]]
 name = "aegis-rules"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aegis-core",
 ]
 
 [[package]]
 name = "aegis-scanner"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aegis-core",
 ]
 
 [[package]]
 name = "aegis-security"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aegis-core",
 ]
 
 [[package]]
 name = "aegis-storage"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aegis-core",
 ]
 
 [[package]]
 name = "aegis-testkit"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aegis-core",
 ]
