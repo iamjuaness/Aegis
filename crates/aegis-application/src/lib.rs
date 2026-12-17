@@ -1,1 +1,2 @@
-//! Casos de uso y coordinacion. Etapa 0: solo esqueleto.
+//! Use cases that combine the engine crates.
+pub mod intelligence;
