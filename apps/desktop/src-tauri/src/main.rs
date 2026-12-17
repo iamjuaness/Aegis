@@ -777,38 +777,31 @@ fn scheduled_cleanup(app: &AppHandle, rules: &[String]) {
         return;
     }
     let cat = intelligence::catalog();
-    let prepared = (|| -> Result<(Plan, Vec<PathBuf>), String> {
+    let prepared = (|| -> Result<Option<(Plan, Vec<PathBuf>)>, String> {
         let a = app.state::<Analysis>();
         let g = a.0.read().map_err(|e| e.to_string())?;
         let t = g.as_ref().ok_or("no scan results")?;
         let roots = tree_roots(t);
         let ctx = Context::native(cat, roots.clone())?;
         let report = intelligence::run(t);
-        let nodes = schedule::select(&report, rules);
-        if nodes.is_empty() {
-            return Err("nothing to clean".into());
-        }
-        let id = app
-            .state::<Mutex<Storage>>()
-            .lock()
-            .map_err(|e| e.to_string())?
-            .create_plan("quarantine")
-            .map_err(|e| e.to_string())?;
-        Ok((
-            cleanup::plan(cat, &ctx, &report, &nodes, CleanMethod::Quarantine, id),
-            roots,
-        ))
+        let db = app.state::<Mutex<Storage>>();
+        Ok(schedule::prepare(cat, &ctx, &report, rules, &db)?.map(|p| (p, roots)))
     })();
     match prepared {
-        Ok((mut p, roots)) => {
-            // Only undoable operations run from a schedule.
-            p.ops.retain(|o| o.method == CleanMethod::Quarantine);
+        Ok(Some((p, roots))) => {
             if let Ok(d) = app.state::<Mutex<Storage>>().lock() {
                 let _ = d.audit("scheduled_cleanup", &format!("plan {}", p.id), "started");
             }
             run_plan(app, p, roots);
         }
-        Err(_) => app.state::<Cleaning>().0.store(false, Ordering::SeqCst),
+        Ok(None) => {
+            logging::info("scheduled cleanup: nothing to clean");
+            app.state::<Cleaning>().0.store(false, Ordering::SeqCst);
+        }
+        Err(e) => {
+            logging::error(&format!("scheduled cleanup: {e}"));
+            app.state::<Cleaning>().0.store(false, Ordering::SeqCst);
+        }
     }
 }
 
