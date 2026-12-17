@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { fmtBytes, fmtNum } from "../i18n";
-import { Evidence, Finding, ipc, Report, Safety } from "../ipc";
+import { CleanMethod, Evidence, Finding, ipc, Plan, Report, Safety } from "../ipc";
 import { useStore, useT } from "../store";
 import { plain } from "./Analyzer";
+import { CleanupPanel } from "./CleanupPanel";
 
 // Same limit as MIN_USEFUL_BYTES in aegis-application.
 const MIN_USEFUL = 50 * 1024 * 1024;
@@ -15,12 +16,19 @@ const SAFETY_COLOR: Record<Safety, string> = {
   Forbidden: "#e15759",
 };
 
-/** Explainable recommendations for the last scan. Read only: cleanup comes in Stage 4. */
+const cleanable = (x: Finding) => x.safety === "Safe" || x.safety === "Conditional";
+
+/** Explainable recommendations for the last scan, and the start of a cleanup plan. */
 export function Recommendations() {
   const { t, lang } = useT();
   const r = t.recs;
-  const { result, scanning, go } = useStore();
+  const { result, scanning, go, cleaning, cleanResult, cleanError } = useStore();
   const [report, setReport] = useState<Report | null>(null);
+  // Null until the first report: then the recommended findings are selected.
+  const [sel, setSel] = useState<Set<number> | null>(null);
+  const [method, setMethod] = useState<CleanMethod>("quarantine");
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [planError, setPlanError] = useState("");
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -31,6 +39,10 @@ export function Recommendations() {
       .then((x) => {
         setReport(x);
         setError(false);
+        const ok = new Set(x.findings.filter(cleanable).map((f) => f.node));
+        setSel((s) =>
+          s ? new Set([...s].filter((n) => ok.has(n))) : new Set(x.findings.filter((f) => f.recommended).map((f) => f.node)),
+        );
       })
       .catch(() => {
         setReport(null);
@@ -59,8 +71,34 @@ export function Recommendations() {
     );
   if (!report) return <h2>{r.title}</h2>;
 
+  if (plan || cleaning || cleanResult || cleanError)
+    return (
+      <CleanupPanel
+        plan={plan}
+        onClose={() => {
+          setPlan(null);
+          load();
+        }}
+      />
+    );
+
   const f = report.findings;
-  const cleanable = (x: Finding) => x.safety === "Safe" || x.safety === "Conditional";
+  const chosen = f.filter((x) => sel?.has(x.node));
+  const toggle = (node: number) =>
+    setSel((s) => {
+      const n = new Set(s);
+      if (n.has(node)) n.delete(node);
+      else n.add(node);
+      return n;
+    });
+  const review = async () => {
+    setPlanError("");
+    try {
+      setPlan(await ipc.cleanupPreview([...(sel ?? [])], method));
+    } catch (e) {
+      setPlanError(String(e));
+    }
+  };
   const sections: [keyof typeof r.sections, Finding[], string?][] = [
     ["recommended", f.filter((x) => x.recommended)],
     ["small", f.filter((x) => cleanable(x) && !x.recommended), r.smallHint(b(MIN_USEFUL))],
@@ -93,9 +131,29 @@ export function Recommendations() {
               {r.sections[key]} <span className="muted">({fmtNum(items.length, lang)})</span>
             </h3>
             {hint && <p className="muted">{hint}</p>}
-            {items.length === 0 ? <p className="muted">{r.none}</p> : items.map((x) => <Item key={x.node} f={x} />)}
+            {items.length === 0 ? (
+              <p className="muted">{r.none}</p>
+            ) : (
+              items.map((x) => (
+                <Item key={x.node} f={x} checked={cleanable(x) ? !!sel?.has(x.node) : undefined} onToggle={() => toggle(x.node)} />
+              ))
+            )}
           </section>
         ))}
+      {chosen.length > 0 && (
+        <div className="actionbar">
+          <span>{t.clean.selected(chosen.length, b(chosen.reduce((a, x) => a + x.reclaimable, 0)))}</span>
+          <select value={method} onChange={(e) => setMethod(e.target.value as CleanMethod)}>
+            {(["quarantine", "delete"] as CleanMethod[]).map((m) => (
+              <option key={m} value={m}>
+                {t.clean.method[m]}
+              </option>
+            ))}
+          </select>
+          <button onClick={review}>{t.clean.review}</button>
+          {planError && <span className="warn">{planError}</span>}
+        </div>
+      )}
       <h3>{r.apps}</h3>
       <div className="apps">
         {report.apps.map((a) => (
@@ -108,7 +166,7 @@ export function Recommendations() {
   );
 }
 
-function Item({ f }: { f: Finding }) {
+function Item({ f, checked, onToggle }: { f: Finding; checked?: boolean; onToggle: () => void }) {
   const { t, lang } = useT();
   const r = t.recs;
   const b = (n: number) => fmtBytes(n, lang);
@@ -116,6 +174,7 @@ function Item({ f }: { f: Finding }) {
   return (
     <details className="finding">
       <summary>
+        {checked !== undefined && <input type="checkbox" checked={checked} onChange={onToggle} aria-label={f.name[lang]} />}
         <span className="badge" style={{ background: SAFETY_COLOR[f.safety] }}>
           {r.safety[f.safety]}
         </span>

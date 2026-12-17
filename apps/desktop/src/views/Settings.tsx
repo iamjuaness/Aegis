@@ -1,5 +1,6 @@
+import { useEffect, useState } from "react";
 import { Lang, LANGS } from "../i18n";
-import { Channel } from "../ipc";
+import { Channel, ipc } from "../ipc";
 import { useStore, useT } from "../store";
 
 export function Settings() {
@@ -7,6 +8,15 @@ export function Settings() {
   const { t, lang } = useT();
   const s = t.settings;
   const os = info ? `${info.os.version || info.os.os} (${info.os.arch})` : "";
+  // The backend reads it at each start; 30 days when it is not set.
+  const [retention, setRetention] = useState("30");
+  useEffect(() => {
+    ipc.getSetting("quarantine_retention_days").then((v) => v && setRetention(v));
+  }, []);
+  const saveRetention = (v: string) => {
+    setRetention(v);
+    ipc.setSetting("quarantine_retention_days", v);
+  };
   return (
     <>
       <h2>{s.title}</h2>
@@ -30,6 +40,18 @@ export function Settings() {
             <option value="stable">{s.stable}</option>
             <option value="beta">Beta</option>
             <option value="alpha">Alpha</option>
+          </select>
+        </label>
+      </p>
+      <p>
+        <label>
+          {s.retention}{" "}
+          <select value={retention} onChange={(e) => saveRetention(e.target.value)}>
+            {["7", "30", "90"].map((d) => (
+              <option key={d} value={d}>
+                {s.days(Number(d))}
+              </option>
+            ))}
           </select>
         </label>
       </p>

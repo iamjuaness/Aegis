@@ -340,6 +340,20 @@ impl Env {
         Some(p)
     }
 
+    /// Same path for this os: on Windows the verbatim prefix and the case do not count.
+    pub fn same(&self, a: &Path, b: &Path) -> bool {
+        self.comps(a) == self.comps(b)
+    }
+
+    /// Locations of the protected rules for this os.
+    pub fn protected_paths(&self, cat: &Catalog) -> Vec<PathBuf> {
+        cat.rules
+            .iter()
+            .filter(|r| r.kind == Kind::Protected && r.os.fits(self.os))
+            .flat_map(|r| r.locations.iter().filter_map(|l| self.resolve(l)))
+            .collect()
+    }
+
     /// Path components as comparable strings. `\\?\C:` and `C:` give the same result.
     fn comps(&self, p: &Path) -> Vec<String> {
         let fold = self.fold();

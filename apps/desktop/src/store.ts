@@ -1,8 +1,8 @@
 import { create } from "zustand";
 import { detectLang, dict, Lang } from "./i18n";
-import { AppInfo, Channel, ipc, Metrics, onEvent, ScanResult, UpdateInfo } from "./ipc";
+import { AppInfo, Channel, ipc, Metrics, onEvent, OpResult, PlanResult, ScanResult, UpdateInfo } from "./ipc";
 
-export type View = "dashboard" | "scan" | "recommendations" | "settings";
+export type View = "dashboard" | "scan" | "recommendations" | "history" | "settings";
 
 // El canal por defecto sale de la version instalada (0.2.0-beta.1 -> beta).
 const channelOf = (v: string): Channel => (v.includes("alpha") ? "alpha" : v.includes("beta") ? "beta" : "stable");
@@ -20,6 +20,15 @@ type State = {
   progress: Metrics | null;
   result: { id: number; status: string; data: ScanResult } | null;
   scan: (root: string) => Promise<void>;
+  /** Cleanup that runs or that just ended. The events fill it. */
+  cleaning: boolean;
+  cleanOps: OpResult[];
+  cleanResult: PlanResult | null;
+  cleanError: string;
+  /** True for a direct deletion, false for a quarantine. */
+  cleanDelete: boolean;
+  clean: (plan: number, permanent: boolean) => Promise<void>;
+  clearClean: () => void;
   go: (v: View) => void;
   init: () => Promise<void>;
   setChannel: (c: Channel) => Promise<void>;
@@ -47,6 +56,20 @@ export const useStore = create<State>((set, get) => ({
       set({ scanning: false, status: String(e) });
     }
   },
+  cleaning: false,
+  cleanOps: [],
+  cleanResult: null,
+  cleanError: "",
+  cleanDelete: false,
+  clean: async (plan, permanent) => {
+    set({ cleaning: true, cleanOps: [], cleanResult: null, cleanError: "", cleanDelete: permanent });
+    try {
+      await ipc.cleanupExecute(plan, permanent);
+    } catch (e) {
+      set({ cleaning: false, cleanError: String(e) });
+    }
+  },
+  clearClean: () => set({ cleanOps: [], cleanResult: null, cleanError: "" }),
   go: (view) => set({ view }),
   init: async () => {
     const info = await ipc.appInfo();
@@ -59,6 +82,8 @@ export const useStore = create<State>((set, get) => ({
       if (k === "language") set({ lang: v as Lang });
     });
     await onEvent("aegis://scan-progress", (progress) => set({ progress }));
+    await onEvent("aegis://cleanup-operation", (op) => set({ cleanOps: [...get().cleanOps, op] }));
+    await onEvent("aegis://cleanup-done", (r) => set({ cleaning: false, cleanResult: r }));
     await onEvent("aegis://scan-done", ([id, status, data]) =>
       set({ scanning: false, result: { id, status, data }, progress: data.metrics ?? get().progress }),
     );

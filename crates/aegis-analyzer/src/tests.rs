@@ -216,3 +216,17 @@ fn shared_files_are_summed() {
     assert_eq!(t.shared_allocated(1), 8192);
     assert_eq!(t.shared_allocated(2), 0);
 }
+
+#[test]
+fn mark_cleaned_updates_the_node_and_its_ancestors() {
+    let mut t = sample();
+    // b/ holds c/ and z.zip (20000 bytes, 20480 on disk). 100 bytes stay.
+    t.mark_cleaned(4, 1, 100, 4096);
+    let b = t.node(4).unwrap();
+    assert_eq!(
+        (b.files, b.logical, b.allocated, b.dirs, b.has_children),
+        (1, 100, 4096, 0, false)
+    );
+    let r = t.node(0).unwrap();
+    assert_eq!((r.files, r.logical, r.dirs), (4, 5210, 2));
+}

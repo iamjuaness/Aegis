@@ -6,7 +6,65 @@ use rusqlite::Connection;
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_scan_summary.sql"),
+    include_str!("../migrations/0003_cleanup.sql"),
 ];
+
+/// One row of the cleanup log.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct OperationRow {
+    pub id: i64,
+    pub plan_id: i64,
+    pub rule: String,
+    pub rule_version: u32,
+    pub target: String,
+    pub method: String,
+    pub status: String,
+    pub reason: Option<String>,
+    pub files: u64,
+    pub bytes: u64,
+    pub failed: u64,
+    /// JSON list of item errors.
+    pub errors: Option<String>,
+    pub quarantine: Option<String>,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub restored_at: Option<String>,
+    pub purged_at: Option<String>,
+}
+
+/// Final values of an operation.
+pub struct OperationEnd<'a> {
+    pub status: &'a str,
+    pub reason: Option<&'a str>,
+    pub files: u64,
+    pub bytes: u64,
+    pub failed: u64,
+    pub errors: Option<&'a str>,
+}
+
+const OP_COLS: &str = "id,plan_id,rule,rule_version,target,method,status,reason,files,bytes,failed,errors,quarantine,started_at,finished_at,restored_at,purged_at";
+
+fn op_row(r: &rusqlite::Row) -> rusqlite::Result<OperationRow> {
+    Ok(OperationRow {
+        id: r.get(0)?,
+        plan_id: r.get(1)?,
+        rule: r.get(2)?,
+        rule_version: r.get(3)?,
+        target: r.get(4)?,
+        method: r.get(5)?,
+        status: r.get(6)?,
+        reason: r.get(7)?,
+        files: r.get(8)?,
+        bytes: r.get(9)?,
+        failed: r.get(10)?,
+        errors: r.get(11)?,
+        quarantine: r.get(12)?,
+        started_at: r.get(13)?,
+        finished_at: r.get(14)?,
+        restored_at: r.get(15)?,
+        purged_at: r.get(16)?,
+    })
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -55,6 +113,141 @@ impl Storage {
         self.conn.execute(
             "UPDATE scan_jobs SET status=?1, summary=?2, finished_at=datetime('now') WHERE id=?3",
             rusqlite::params![format!("{status:?}"), summary, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn create_plan(&self, method: &str) -> Result<i64, StorageError> {
+        self.conn.execute(
+            "INSERT INTO cleanup_plans(method,status,created_at) VALUES(?1,'Previewed',datetime('now'))",
+            [method],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// `finished` sets the end time (final states only).
+    pub fn set_plan_status(
+        &self,
+        id: i64,
+        status: &str,
+        finished: bool,
+    ) -> Result<(), StorageError> {
+        self.conn.execute(
+            "UPDATE cleanup_plans SET status=?1,
+             finished_at=CASE WHEN ?2 THEN datetime('now') ELSE finished_at END WHERE id=?3",
+            rusqlite::params![status, finished, id],
+        )?;
+        Ok(())
+    }
+
+    /// Writes the operation before any file changes, so an interruption leaves a trace.
+    pub fn start_operation(
+        &self,
+        plan_id: i64,
+        rule: &str,
+        rule_version: u32,
+        target: &str,
+        method: &str,
+    ) -> Result<i64, StorageError> {
+        self.conn.execute(
+            "INSERT INTO cleanup_operations(plan_id,rule,rule_version,target,method,status,started_at)
+             VALUES(?1,?2,?3,?4,?5,'Executing',datetime('now'))",
+            rusqlite::params![plan_id, rule, rule_version, target, method],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn set_quarantine(&self, id: i64, dir: &str) -> Result<(), StorageError> {
+        self.conn.execute(
+            "UPDATE cleanup_operations SET quarantine=?1 WHERE id=?2",
+            rusqlite::params![dir, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn finish_operation(&self, id: i64, e: &OperationEnd) -> Result<(), StorageError> {
+        self.conn.execute(
+            "UPDATE cleanup_operations SET status=?1,reason=?2,files=?3,bytes=?4,failed=?5,errors=?6,
+             finished_at=datetime('now') WHERE id=?7",
+            rusqlite::params![e.status, e.reason, e.files, e.bytes, e.failed, e.errors, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn operation(&self, id: i64) -> Result<Option<OperationRow>, StorageError> {
+        let sql = format!("SELECT {OP_COLS} FROM cleanup_operations WHERE id=?1");
+        match self.conn.query_row(&sql, [id], op_row) {
+            Ok(r) => Ok(Some(r)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Newest first.
+    pub fn operations(&self, limit: u32) -> Result<Vec<OperationRow>, StorageError> {
+        let sql = format!("SELECT {OP_COLS} FROM cleanup_operations ORDER BY id DESC LIMIT ?1");
+        let mut st = self.conn.prepare(&sql)?;
+        let rows = st.query_map([limit], op_row)?.collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Operations that a crash or a power loss stopped. Marks them `Interrupted` and gives
+    /// them back for recovery.
+    pub fn take_interrupted(&self) -> Result<Vec<OperationRow>, StorageError> {
+        let sql = format!("SELECT {OP_COLS} FROM cleanup_operations WHERE status='Executing'");
+        let rows: Vec<OperationRow> = self
+            .conn
+            .prepare(&sql)?
+            .query_map([], op_row)?
+            .collect::<Result<_, _>>()?;
+        self.conn.execute(
+            "UPDATE cleanup_operations SET status='Interrupted', finished_at=datetime('now')
+             WHERE status='Executing'",
+            [],
+        )?;
+        self.conn.execute(
+            "UPDATE cleanup_plans SET status='Interrupted', finished_at=datetime('now')
+             WHERE status IN ('Confirmed','Executing')",
+            [],
+        )?;
+        Ok(rows)
+    }
+
+    /// Quarantines still on disk whose operation ended before `days` days ago.
+    pub fn expired_quarantines(&self, days: u32) -> Result<Vec<OperationRow>, StorageError> {
+        let sql = format!(
+            "SELECT {OP_COLS} FROM cleanup_operations WHERE quarantine IS NOT NULL
+             AND restored_at IS NULL AND purged_at IS NULL AND finished_at IS NOT NULL
+             AND finished_at <= datetime('now', ?1)"
+        );
+        let mut st = self.conn.prepare(&sql)?;
+        let rows = st
+            .query_map([format!("-{days} days")], op_row)?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn mark_restored(&self, id: i64, files: u64, bytes: u64) -> Result<(), StorageError> {
+        self.conn.execute(
+            "UPDATE cleanup_operations SET restored_at=datetime('now'), status='Restored',
+             files=?1, bytes=?2 WHERE id=?3",
+            rusqlite::params![files, bytes, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn mark_purged(&self, id: i64) -> Result<(), StorageError> {
+        self.conn.execute(
+            "UPDATE cleanup_operations SET purged_at=datetime('now') WHERE id=?1",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    pub fn audit(&self, action: &str, target: &str, outcome: &str) -> Result<(), StorageError> {
+        self.conn.execute(
+            "INSERT INTO audit_records(at,action,target,outcome) VALUES(datetime('now'),?1,?2,?3)",
+            [action, target, outcome],
         )?;
         Ok(())
     }
@@ -124,6 +317,46 @@ mod tests {
             )
             .unwrap();
         assert_eq!((st.as_str(), sum.as_str()), ("Completed", "{}"));
+    }
+
+    fn end(status: &str) -> OperationEnd<'_> {
+        OperationEnd {
+            status,
+            reason: None,
+            files: 3,
+            bytes: 4096,
+            failed: 0,
+            errors: None,
+        }
+    }
+
+    #[test]
+    fn cleanup_log_lifecycle() {
+        let s = Storage::open_in_memory().unwrap();
+        let plan = s.create_plan("quarantine").unwrap();
+        let a = s
+            .start_operation(plan, "r", 2, "/home/u/.cache/x", "quarantine")
+            .unwrap();
+        s.set_quarantine(a, "/q/op-1").unwrap();
+        s.finish_operation(a, &end("Completed")).unwrap();
+        let b = s
+            .start_operation(plan, "r", 2, "/home/u/.cache/y", "quarantine")
+            .unwrap();
+        s.set_plan_status(plan, "Executing", false).unwrap();
+        let ops = s.operations(10).unwrap();
+        assert_eq!(ops.iter().map(|o| o.id).collect::<Vec<_>>(), [b, a]);
+        assert_eq!((ops[1].files, ops[1].bytes), (3, 4096));
+        // A crash leaves `b` running: the next start marks it interrupted.
+        let lost = s.take_interrupted().unwrap();
+        assert_eq!(lost.iter().map(|o| o.id).collect::<Vec<_>>(), [b]);
+        assert_eq!(s.operation(b).unwrap().unwrap().status, "Interrupted");
+        assert!(s.take_interrupted().unwrap().is_empty());
+        // Retention: nothing older than 1 day yet; everything for 0 days.
+        assert!(s.expired_quarantines(1).unwrap().is_empty());
+        assert_eq!(s.expired_quarantines(0).unwrap().len(), 1);
+        s.mark_purged(a).unwrap();
+        assert!(s.expired_quarantines(0).unwrap().is_empty());
+        s.audit("purge", "/q/op-1", "ok").unwrap();
     }
 
     #[test]
