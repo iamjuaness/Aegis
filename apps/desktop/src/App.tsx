@@ -1,11 +1,12 @@
 import { useEffect } from "react";
 import { useStore, useT, View } from "./store";
 import { Dashboard } from "./views/Dashboard";
+import { Recommendations } from "./views/Recommendations";
 import { Scan } from "./views/Scan";
 import { Settings } from "./views/Settings";
 import "./styles.css";
 
-const NAV: View[] = ["dashboard", "scan", "settings"];
+const NAV: View[] = ["dashboard", "scan", "recommendations", "settings"];
 
 export function App() {
   const { view, go, init, update } = useStore();
@@ -28,7 +29,17 @@ export function App() {
           </button>
         ))}
       </nav>
-      <main>{view === "dashboard" ? <Dashboard /> : view === "scan" ? <Scan /> : <Settings />}</main>
+      <main>
+        {view === "dashboard" ? (
+          <Dashboard />
+        ) : view === "scan" ? (
+          <Scan />
+        ) : view === "recommendations" ? (
+          <Recommendations />
+        ) : (
+          <Settings />
+        )}
+      </main>
     </div>
   );
 }

@@ -70,6 +70,44 @@ export type Details = {
   created: number | null;
   readonly: boolean | null;
 };
+export type Safety = "Safe" | "Conditional" | "Review" | "Protected" | "Forbidden";
+export type FindingKind = "protected" | "cache" | "temporary" | "residual";
+export type Method = "none" | "quarantine" | "direct_delete" | "provider_managed";
+export type Risk = "low" | "medium" | "high";
+export type Text = { en: string; es: string };
+export type Evidence =
+  | { kind: "location"; pattern: string }
+  | { kind: "app_installed"; app: string; path: string | null }
+  | { kind: "app_not_found"; app: string; checked: string[] }
+  | { kind: "app_running"; app: string }
+  | { kind: "hard_links"; bytes: number };
+export type Finding = {
+  node: number;
+  path: string;
+  rule: string;
+  rule_version: number;
+  provider: string;
+  kind: FindingKind;
+  safety: Safety;
+  risk: Risk;
+  method: Method;
+  confidence: number;
+  app: string | null;
+  name: Text;
+  reason: Text;
+  allocated: number;
+  files: number;
+  reclaimable: number;
+  recommended: boolean;
+  evidence: Evidence[];
+};
+export type AppStatus = { id: string; name: string; installed: boolean; running: boolean; found: string | null; checked: string[] };
+export type Report = {
+  catalog_version: number;
+  apps: AppStatus[];
+  findings: Finding[];
+  totals: { recommended: number; cleanable: number; review: number; protected: number };
+};
 export type ScanResult = { metrics?: Metrics; cancelled?: boolean; errors?: { path: string; message: string }[]; error?: string };
 
 // Unica puerta al backend: comandos y eventos tipados.
@@ -87,6 +125,7 @@ export const ipc = {
     invoke<TreemapNode>("analyzer_get_treemap", { node, depth, maxItems, metric }),
   stats: (node: number) => invoke<Stats>("analyzer_get_extensions", { node }),
   details: (node: number) => invoke<Details>("analyzer_get_details", { node }),
+  recommendations: () => invoke<Report>("intelligence_run"),
 };
 
 type Events = {
