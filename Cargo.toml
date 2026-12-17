@@ -13,6 +13,8 @@ thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 aegis-core = { path = "crates/aegis-core" }
 aegis-security = { path = "crates/aegis-security" }
+aegis-storage = { path = "crates/aegis-storage" }
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 [profile.release]
 lto = true
