@@ -560,6 +560,24 @@ impl Tree {
         }
     }
 
+    /// Files of the tree with a logical size of `min` bytes or more: (id, logical size).
+    /// Files with other hard links are not included. Files that a cleanup removed are not
+    /// included.
+    pub fn files_at_least(&self, min: u64) -> Vec<(u32, u64)> {
+        let mut out = Vec::new();
+        let mut stack: Vec<u32> = self.roots.clone();
+        while let Some(i) = stack.pop() {
+            let n = &self.nodes[i as usize];
+            match n.kind {
+                EntryKind::File if !n.shared && n.logical >= min => out.push((i, n.logical)),
+                // A folder smaller than `min` cannot hold a file of `min` bytes.
+                EntryKind::Dir if n.logical >= min => stack.extend(self.kids(n)),
+                _ => {}
+            }
+        }
+        out
+    }
+
     /// Disk bytes below `id` (or of `id` itself) that belong to files with other hard links.
     /// Deleting them does not free that space.
     pub fn shared_allocated(&self, id: u32) -> u64 {
