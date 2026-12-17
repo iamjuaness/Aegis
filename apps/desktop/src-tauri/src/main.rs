@@ -7,7 +7,7 @@ use aegis_application::{
 };
 use aegis_core::JobStatus;
 use aegis_platform::{NativePlatform, OsInfo, Platform, VolumeInfo};
-use aegis_providers::{docker, duplicates, trash};
+use aegis_providers::{docker, duplicates, system, trash};
 use aegis_scanner::{scan, validate_roots, ScanOptions};
 use aegis_storage::{SnapshotRow, Storage};
 use serde::Serialize;
@@ -521,7 +521,7 @@ fn begin_cleaning(app: &AppHandle) -> Result<(), String> {
 
 async fn provider_cleanup(
     app: AppHandle,
-    f: fn(&Mutex<Storage>) -> Result<aegis_cleaner::Outcome, String>,
+    f: impl FnOnce(&Mutex<Storage>) -> Result<aegis_cleaner::Outcome, String> + Send + 'static,
 ) -> Result<aegis_cleaner::Outcome, String> {
     begin_cleaning(&app)?;
     let h = app.clone();
@@ -531,6 +531,39 @@ async fn provider_cleanup(
 }
 
 /// Empties the trash of the OS. The UI asks the user first.
+#[derive(Serialize)]
+struct SystemStatus {
+    elevated: bool,
+    items: Vec<system::Item>,
+}
+
+/// The system folders of the deep clean, with their sizes.
+#[tauri::command]
+async fn system_status() -> Result<SystemStatus, String> {
+    blocking(|| {
+        Ok(SystemStatus {
+            elevated: system::is_elevated(),
+            items: system::query(),
+        })
+    })
+    .await
+}
+
+/// Deletes the contents of one system folder. The UI asks the user first.
+#[tauri::command]
+async fn system_clean(app: AppHandle, id: String) -> Result<aegis_cleaner::Outcome, String> {
+    provider_cleanup(app, move |db| providers::clean_system(db, &id)).await
+}
+
+/// Starts Aegis again with administrator rights, then closes this window.
+#[tauri::command]
+fn restart_elevated(app: AppHandle) -> Result<(), String> {
+    system::relaunch_elevated().map_err(|e| e.to_string())?;
+    logging::info("restart with administrator rights");
+    app.exit(0);
+    Ok(())
+}
+
 #[tauri::command]
 async fn trash_empty(app: AppHandle) -> Result<aegis_cleaner::Outcome, String> {
     provider_cleanup(app, providers::empty_trash).await
@@ -876,6 +909,9 @@ fn main() {
             insights_alerts,
             schedule_get,
             schedule_set,
+            system_status,
+            system_clean,
+            restart_elevated,
             log_path,
             reveal_path
         ])
