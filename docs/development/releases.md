@@ -7,9 +7,14 @@
 | stable | `v1.2.0`        | release normal | `releases/latest/download/latest.json` |
 
 ## Publicar
+Con ramas protegidas el tag se crea DESPUES del merge, sobre la rama destino (develop para alpha/beta, master para stable):
 ```
-node scripts/release/bump.mjs 0.2.0-beta.1   # sube version, commit y tag
-git push origin master v0.2.0-beta.1           # dispara .github/workflows/release.yml
+git switch -c release/v0.2.0-beta.1
+node scripts/release/bump.mjs 0.2.0-beta.1   # solo edita versiones
+git commit -am "chore(release): v0.2.0-beta.1" && git push -u origin HEAD
+# PR -> merge (merge commit o squash) -> luego:
+git switch develop && git pull
+git tag v0.2.0-beta.1 && git push origin v0.2.0-beta.1   # dispara release.yml
 ```
 Genera: instalador NSIS + zip portable (Windows), AppImage + deb (Linux), `.sig` y `latest.json`.
 
