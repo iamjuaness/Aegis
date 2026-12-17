@@ -192,6 +192,9 @@ fn begin_scan(
             ),
         };
         let payload = payload.unwrap_or_default();
+        if let Some(n) = payload.get("note").and_then(|n| n.as_str()) {
+            logging::info(&format!("scan {id}: {n}"));
+        }
         // A cancelled scan keeps its partial tree: the user can still look at it.
         if status != JobStatus::Failed {
             let tree = tree.finish();

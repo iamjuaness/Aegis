@@ -229,6 +229,7 @@ mod tests {
             allocated_size: size,
             identity: None,
             shared: false,
+            modified: 0,
         };
         let mut b = TreeBuilder::default();
         for x in [

@@ -125,6 +125,7 @@ fn tree() -> Tree {
             allocated_size: size,
             identity: None,
             shared,
+            modified: 0,
         })
     };
     add(0, None, "", 0, false);

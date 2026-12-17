@@ -8,6 +8,7 @@
 cd apps/desktop && pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
+On Windows, Aegis always runs as administrator. Start `pnpm tauri dev` from a terminal that runs as administrator. Without it, Windows refuses to start the app (error 740). The desktop crate has no test binary for the same reason.
 
 ## Structure
 | Crate | Task |
@@ -50,7 +51,22 @@ Findings on Windows 11, 8 cores, `C:\Windows` (797k entries):
 - 87% of the CPU time is kernel time (directory opens and file system filters). Code in Aegis is not the limit.
 - Filling the analyzer tree adds less than 1 second.
 - One message and one lock for each directory, instead of for each entry, gave no measurable gain. It was not kept.
-- The next large gain needs a different method: read the NTFS master file table. It needs administrator rights.
+- The walk is not fast enough for a whole disk: 38 seconds for `C:\` (3.5 million entries).
+
+### MFT scan (Windows)
+A scan of a whole NTFS volume reads the master file table (MFT) in blocks of 8 MB. It does not open the folders. `C:\` takes 8 seconds on the same computer. It needs administrator rights. When it cannot run, the scan walks the folders. `ScanSummary.note` tells why, and the log shows it.
+- On this computer a read of the volume `\\.\C:` fails with error 50 (not supported). The scan then reads the disk (`\\.\PhysicalDriveN`) at the offset of the volume. This works only for a volume on one disk.
+- The call `FSCTL_GET_NTFS_FILE_RECORD` works, but it takes 95 seconds for `C:\`. Do not use it.
+- The result has the same files, folders and sizes as the walk for a folder that nobody changes (checked for the development and Downloads folders). It also lists the system files of NTFS (`$MFT` and others), so the total is a little larger.
+- Run `cargo run --release -p aegis-scanner --example bench -- C:\ 8 walk` to force the walk. Without `walk` the example uses the MFT when the terminal runs as administrator.
+- A scan of a folder (not a whole volume) still walks the folders.
+
+## README demo
+`apps/desktop/demo.html` runs the real interface with a fake backend (`apps/desktop/demo/mock.ts`). The data is an example. It does not ship in the application.
+1. Run `pnpm dev` in `apps/desktop`.
+2. Open `http://localhost:1420/demo.html?step=recs`. The steps are `dashboard`, `scanning`, `scanned`, `recs`, `plan`, `done`, `tools` and `insights`. Add `&theme=light` for the light theme.
+3. Save a 1280x800 screenshot of each step, for example with `chrome --headless=new --window-size=1280,800 --virtual-time-budget=9000 --screenshot=recs.png <url>`.
+4. Run `python scripts/make-demo-gif.py <folder with the screenshots>`. It writes `docs/images`.
 
 ## Language
 Write code comments, commit messages and documents in ASD-STE100 English. The UI has English as the base language. Add every new text to both languages in `apps/desktop/src/i18n.ts`.

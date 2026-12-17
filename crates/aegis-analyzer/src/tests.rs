@@ -11,6 +11,7 @@ fn e(id: u32, parent: Option<u32>, path: &str, kind: EntryKind, size: u64) -> En
         allocated_size: size.div_ceil(4096) * 4096,
         identity: None,
         shared: false,
+        modified: 0,
     }
 }
 

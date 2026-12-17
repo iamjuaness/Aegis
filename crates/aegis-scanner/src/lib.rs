@@ -36,6 +36,8 @@ pub struct Entry {
     pub identity: Option<FileIdentity>,
     /// File with more than one hard link. Deleting this path does not free its space.
     pub shared: bool,
+    /// Last write time in seconds since the Unix epoch. 0 when unknown.
+    pub modified: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -56,11 +58,16 @@ pub struct Metrics {
     pub entries_per_sec: u64,
 }
 
+#[cfg(any(windows, test))]
+mod mft;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ScanSummary {
     pub metrics: Metrics,
     pub cancelled: bool,
     pub errors: Vec<ScanError>,
+    /// How the scan ran, when it matters: the reason why the MFT was not used.
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -71,6 +78,9 @@ pub struct ScanOptions {
     pub batch_size: usize,
     /// Maximo de errores detallados guardados; el contador total no se limita.
     pub max_errors: usize,
+    /// Windows: read the MFT of a whole NTFS volume (fast, needs administrator rights). When it
+    /// is not possible, the scan walks the folders.
+    pub use_mft: bool,
 }
 
 impl Default for ScanOptions {
@@ -80,6 +90,7 @@ impl Default for ScanOptions {
             one_filesystem: true,
             batch_size: 1000,
             max_errors: 1000,
+            use_mft: true,
         }
     }
 }
@@ -153,6 +164,13 @@ fn identity_of(md: &std::fs::Metadata) -> Option<FileIdentity> {
 #[cfg(not(unix))]
 fn identity_of(_: &std::fs::Metadata) -> Option<FileIdentity> {
     None
+}
+
+fn modified_secs(md: &std::fs::Metadata) -> u32 {
+    md.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs().min(u32::MAX as u64) as u32)
 }
 
 #[cfg(unix)]
@@ -259,10 +277,28 @@ fn walk_dir(q: &Queue, tx: &std::sync::mpsc::SyncSender<Msg>, job: &Job, one_fs:
             allocated_size: alloc,
             identity: identity_of(&md),
             shared: is_shared(&md),
+            modified: modified_secs(&md),
         };
         if tx.send(Msg::Entry(e)).is_err() {
             return; // consumidor termino
         }
+    }
+}
+
+/// The drive letter when the only root is the root folder of a volume (`\\?\C:\`).
+#[cfg(windows)]
+fn volume_letter(roots: &[PathBuf]) -> Option<char> {
+    use std::path::{Component, Prefix};
+    let [r] = roots else { return None };
+    let mut c = r.components();
+    let (Some(Component::Prefix(p)), Some(Component::RootDir), None) =
+        (c.next(), c.next(), c.next())
+    else {
+        return None;
+    };
+    match p.kind() {
+        Prefix::VerbatimDisk(d) | Prefix::Disk(d) => Some(d as char),
+        _ => None,
     }
 }
 
@@ -282,6 +318,23 @@ pub fn scan(
     mut on_progress: impl FnMut(&Metrics),
 ) -> Result<ScanSummary, AegisError> {
     let roots = validate_roots(roots)?;
+    #[allow(unused_mut)]
+    let mut note = None;
+    #[cfg(windows)]
+    if let Some(letter) = opts.use_mft.then(|| volume_letter(&roots)).flatten() {
+        let r = mft::scan_volume(
+            letter,
+            roots[0].clone(),
+            opts.batch_size,
+            cancel,
+            &mut on_batch,
+            &mut on_progress,
+        );
+        match r {
+            Ok(summary) => return Ok(summary),
+            Err(e) => note = Some(format!("The MFT was not used: {e}")),
+        }
+    }
     let start = Instant::now();
     let mut m = Metrics::default();
     let mut errors = Vec::new();
@@ -309,6 +362,7 @@ pub fn scan(
             allocated_size: 0,
             identity: identity_of(&md),
             shared: false,
+            modified: modified_secs(&md),
         });
         q.pending.fetch_add(1, Relaxed);
         q.stack.lock().unwrap().push(Job {
@@ -372,6 +426,7 @@ pub fn scan(
         metrics: m,
         cancelled: cancel.load(Relaxed),
         errors,
+        note,
     })
 }
 

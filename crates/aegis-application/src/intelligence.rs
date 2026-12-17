@@ -37,6 +37,14 @@ pub enum Evidence {
     HardLinks {
         bytes: u64,
     },
+    /// Days since anyone changed the item.
+    Idle {
+        days: u32,
+    },
+    /// The folder belongs to a project. `marker` is the file that shows it ("" if none).
+    Project {
+        marker: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -205,6 +213,27 @@ pub fn analyze(tree: &Tree, cat: &Catalog, env: &Env, apps: Vec<AppStatus>) -> R
             })
         })
         .collect();
+    // Deep findings (projects, downloads, old files). A path that a catalog rule already
+    // covers, or that holds one, is left out: no byte counts twice.
+    let covered: Vec<Vec<u32>> = findings
+        .iter()
+        .filter_map(|f| tree.ancestors(f.node))
+        .map(|a| a.into_iter().map(|(id, _)| id).collect())
+        .collect();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    for d in crate::deep::detect(tree, env, now) {
+        let below = tree.ancestors(d.node).is_some_and(|a| {
+            findings
+                .iter()
+                .any(|f| a.iter().any(|(id, _)| *id == f.node))
+        });
+        let above = covered.iter().any(|c| c.contains(&d.node));
+        if !below && !above {
+            findings.push(d);
+        }
+    }
     findings.sort_by(|a, b| {
         rank(a.safety)
             .cmp(&rank(b.safety))

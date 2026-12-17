@@ -80,7 +80,9 @@ export type Evidence =
   | { kind: "app_installed"; app: string; path: string | null }
   | { kind: "app_not_found"; app: string; checked: string[] }
   | { kind: "app_running"; app: string }
-  | { kind: "hard_links"; bytes: number };
+  | { kind: "hard_links"; bytes: number }
+  | { kind: "idle"; days: number }
+  | { kind: "project"; marker: string };
 export type Finding = {
   node: number;
   path: string;
