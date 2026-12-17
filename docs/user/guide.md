@@ -14,7 +14,7 @@ Remove Aegis with the system tool. The uninstaller does not delete your data. To
 
 ## Scan
 1. Open **Dashboard**. Select **Scan** on a volume, or open **Scan** and select **Choose folder**.
-2. Wait for the scan to end. You can cancel it. A cancelled scan shows partial results.
+2. Wait for the scan to end. A scan of a whole NTFS volume reads the master file table and takes seconds. A scan of a folder walks the folders. You can cancel it. A cancelled scan shows partial results.
 3. Use the **Map**, **Files** and **Types** tabs to see what uses the space.
 
 ## Recommendations

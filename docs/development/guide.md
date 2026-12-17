@@ -61,6 +61,13 @@ A scan of a whole NTFS volume reads the master file table (MFT) in blocks of 8 M
 - Run `cargo run --release -p aegis-scanner --example bench -- C:\ 8 walk` to force the walk. Without `walk` the example uses the MFT when the terminal runs as administrator.
 - A scan of a folder (not a whole volume) still walks the folders.
 
+## README demo
+`apps/desktop/demo.html` runs the real interface with a fake backend (`apps/desktop/demo/mock.ts`). The data is an example. It does not ship in the application.
+1. Run `pnpm dev` in `apps/desktop`.
+2. Open `http://localhost:1420/demo.html?step=recs`. The steps are `dashboard`, `scanning`, `scanned`, `recs`, `plan`, `done`, `tools` and `insights`. Add `&theme=light` for the light theme.
+3. Save a 1280x800 screenshot of each step, for example with `chrome --headless=new --window-size=1280,800 --virtual-time-budget=9000 --screenshot=recs.png <url>`.
+4. Run `python scripts/make-demo-gif.py <folder with the screenshots>`. It writes `docs/images`.
+
 ## Language
 Write code comments, commit messages and documents in ASD-STE100 English. The UI has English as the base language. Add every new text to both languages in `apps/desktop/src/i18n.ts`.
 
