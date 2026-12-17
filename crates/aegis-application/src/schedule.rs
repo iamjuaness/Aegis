@@ -1,5 +1,6 @@
 //! Scheduled cleanup. It runs only the rules that the user enabled, and only rules that are
 //! safe, low risk and undoable (quarantine). It cannot enable a rule or widen the scope by itself.
+use crate::cleanup::{plan, CleanMethod, Context, Plan};
 use crate::intelligence::Report;
 use aegis_core::SafetyClass;
 use aegis_rules::{Catalog, Method, Os, Risk, Rule};
@@ -107,6 +108,29 @@ pub fn select(report: &Report, enabled: &[String]) -> Vec<u32> {
         })
         .map(|f| f.node)
         .collect()
+}
+
+/// The plan of a scheduled run, or None when no enabled rule has something to clean. Only
+/// quarantine operations stay in it: a rule with a tool command is never run from a schedule.
+pub fn prepare(
+    cat: &Catalog,
+    ctx: &Context,
+    report: &Report,
+    enabled: &[String],
+    db: &Mutex<Storage>,
+) -> Result<Option<Plan>, String> {
+    let nodes = select(report, enabled);
+    if nodes.is_empty() {
+        return Ok(None);
+    }
+    let id = db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .create_plan("quarantine")
+        .map_err(|e| e.to_string())?;
+    let mut p = plan(cat, ctx, report, &nodes, CleanMethod::Quarantine, id);
+    p.ops.retain(|o| o.method == CleanMethod::Quarantine);
+    Ok(Some(p))
 }
 
 #[cfg(test)]

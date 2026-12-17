@@ -26,7 +26,7 @@ export function Scan() {
     <>
       <h2>{s.title}</h2>
       <p>
-        <button disabled={scanning} onClick={pick}>
+        <button className="primary" disabled={scanning} onClick={pick}>
           {s.pick}
         </button>{" "}
         {scanning && <button onClick={() => ipc.cancelScan()}>{s.cancel}</button>}

@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Lang, LANGS } from "../i18n";
 import { Channel, ipc } from "../ipc";
-import { useStore, useT } from "../store";
+import { Theme, useStore, useT } from "../store";
 
 export function Settings() {
-  const { info, channel, update, status, setChannel, setLang, install } = useStore();
+  const { info, channel, update, status, theme, setTheme, setChannel, setLang, install } = useStore();
   const { t, lang } = useT();
   const s = t.settings;
   const os = info ? `${info.os.version || info.os.os} (${info.os.arch})` : "";
@@ -30,6 +30,16 @@ export function Settings() {
                 {name}
               </option>
             ))}
+          </select>
+        </label>
+      </p>
+      <p>
+        <label>
+          {s.theme}{" "}
+          <select value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
+            <option value="system">{s.themeSystem}</option>
+            <option value="light">{s.themeLight}</option>
+            <option value="dark">{s.themeDark}</option>
           </select>
         </label>
       </p>

@@ -13,7 +13,8 @@ Aegis fails closed. If a check cannot prove that an operation is safe, Aegis doe
 7. Every operation is written to the database before any file changes. Aegis recovers an interrupted operation at the next start.
 8. A database row is never an authorization. Aegis validates again.
 9. Scheduled cleanup uses only rules that the user enabled. The rules must be Safe and low risk. The method is always quarantine.
-10. Duplicate files are read-only. Aegis never deletes them.
+10. The deep clean uses a fixed list of six Windows system folders in the code. No path comes from the user, the catalog or a scan. Each folder must be a real folder, with no link in its path, below `C:\Windows` or `C:\ProgramData`. A clean needs administrator rights, which the user grants by restarting Aegis from the UAC prompt.
+11. Duplicate files are read-only. Aegis never deletes them.
 
 ## Updates
 Update packages are signed. The public key is in `tauri.conf.json`. The private key is not in the repository. Aegis installs an update only when the signature is valid.

@@ -38,6 +38,14 @@ A direct deletion or a tool command cannot be undone. Aegis asks for an explicit
 ## Tools
 **Tools** shows the recycle bin, the Docker build cache and duplicate files. Aegis never deletes duplicates. You keep one copy and remove the others yourself.
 
+## Deep clean (Windows)
+**Tools** has a deep clean for six Windows system folders: system temporary files, the Windows Update download cache, the Delivery Optimization cache, error reports, component logs and crash dumps. Windows creates this data again when it needs it.
+
+1. Select **Restart as administrator**. Windows asks you to confirm.
+2. Select **Clean** for a folder. Aegis deletes the contents of the folder.
+
+A deep clean cannot be undone. Files in use stay and Aegis reports them. History shows every deep clean.
+
 ## Insights
 Each complete scan saves a snapshot. **Insights** shows:
 - the size of the scan over time;
@@ -49,7 +57,7 @@ Each complete scan saves a snapshot. **Insights** shows:
 Scheduled cleanup runs only while Aegis is open. It scans the last scanned location and moves the files of the rules that you enabled to quarantine. It never deletes. It never enables a rule by itself. You can enable only rules that are safe and low risk.
 
 ## Updates
-Aegis checks for updates when it starts. Select the channel (Stable, Beta or Alpha) in **Settings**.
+Aegis checks for updates when it starts. Select the channel (Stable, Beta or Alpha) in **Settings**. Select the theme (System, Light or Dark) there too.
 
 ## Your data
 | Item | Location |

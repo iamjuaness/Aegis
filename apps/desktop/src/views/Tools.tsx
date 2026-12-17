@@ -1,7 +1,7 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useState } from "react";
 import { fmtBytes, fmtNum } from "../i18n";
-import { Duplicates, ipc, ToolsStatus } from "../ipc";
+import { Duplicates, ipc, SystemStatus, ToolsStatus } from "../ipc";
 import { useT } from "../store";
 import { plain } from "./Analyzer";
 
@@ -93,8 +93,76 @@ export function Tools() {
         )}
       </div>
 
+      {WINDOWS && <SystemCard disabled={busy !== ""} />}
+
       <DuplicatesCard />
     </>
+  );
+}
+
+/** Deep clean: fixed Windows system folders. Cleaning needs administrator rights. */
+function SystemCard({ disabled }: { disabled: boolean }) {
+  const { t, lang } = useT();
+  const s = t.tools;
+  const b = (n: number) => fmtBytes(n, lang);
+  const n = (x: number) => fmtNum(x, lang);
+  const [st, setSt] = useState<SystemStatus | null>(null);
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState("");
+  const load = useCallback(() => {
+    ipc.systemStatus().then(setSt, (e) => setMsg(String(e)));
+  }, []);
+  useEffect(load, [load]);
+
+  const restart = async () => {
+    if (!(await ask(s.sysRestartAsk, { kind: "warning" }))) return;
+    ipc.restartElevated().catch((e) => setMsg(String(e)));
+  };
+  const clean = async (id: string, name: string) => {
+    if (!(await ask(s.sysAsk(name), { kind: "warning" }))) return;
+    setBusy(id);
+    try {
+      const o = await ipc.systemClean(id);
+      setMsg(s.sysDone(b(o.bytes), n(o.files), n(o.failed)));
+    } catch (e) {
+      setMsg(String(e));
+    }
+    setBusy("");
+    load();
+  };
+
+  return (
+    <div className="card">
+      <h3>{s.sys}</h3>
+      <p className="muted">{s.sysInfo}</p>
+      {st &&
+        (st.elevated ? (
+          <p>{s.sysElevated}</p>
+        ) : (
+          <p>
+            <span className="warn">{s.sysNeedAdmin}</span> <button onClick={restart}>{s.sysRestart}</button>
+          </p>
+        ))}
+      {msg && <p>{msg}</p>}
+      {st?.items.map((it) => (
+        <div key={it.id} className="finding" style={{ display: "flex", gap: 12, alignItems: "center" }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <strong>{lang === "es" ? it.es : it.en}</strong>{" "}
+            <span className="muted">
+              {it.present ? `${b(it.bytes)} · ${n(it.files)}` : s.sysMissing}
+            </span>
+            <div className="muted">{lang === "es" ? it.info_es : it.info_en}</div>
+            <div className="muted rel">{plain(it.path)}</div>
+          </div>
+          <button
+            disabled={!st.elevated || !it.present || it.files === 0 || disabled || busy !== ""}
+            onClick={() => clean(it.id, lang === "es" ? it.es : it.en)}
+          >
+            {s.sysClean}
+          </button>
+        </div>
+      ))}
+    </div>
   );
 }
 

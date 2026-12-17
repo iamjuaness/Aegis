@@ -193,6 +193,18 @@ export type Duplicates = {
 };
 export type ScanResult = { metrics?: Metrics; cancelled?: boolean; errors?: { path: string; message: string }[]; error?: string };
 
+export type SystemItem = {
+  id: string;
+  path: string;
+  en: string;
+  es: string;
+  info_en: string;
+  info_es: string;
+  present: boolean;
+  files: number;
+  bytes: number;
+};
+export type SystemStatus = { elevated: boolean; items: SystemItem[] };
 export type Snapshot = {
   id: number;
   root: string;
@@ -245,6 +257,9 @@ export const ipc = {
   alerts: (root: string) => invoke<Alert[]>("insights_alerts", { root }),
   schedule: () => invoke<Schedule>("schedule_get"),
   setSchedule: (config: ScheduleConfig) => invoke<void>("schedule_set", { config }),
+  systemStatus: () => invoke<SystemStatus>("system_status"),
+  systemClean: (id: string) => invoke<Outcome>("system_clean", { id }),
+  restartElevated: () => invoke<void>("restart_elevated"),
   logPath: () => invoke<string | null>("log_path"),
   reveal: (path: string) => invoke<void>("reveal_path", { path }),
 };

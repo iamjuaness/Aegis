@@ -2,7 +2,7 @@
 //! cache of Docker. Each one is written in the cleanup log before it starts, like the
 //! operations of a plan, so the History shows it.
 use aegis_cleaner::Outcome;
-use aegis_providers::{docker, trash};
+use aegis_providers::{docker, system, trash};
 use aegis_storage::{OperationEnd, Storage};
 use std::sync::Mutex;
 
@@ -72,6 +72,14 @@ fn trash_target() -> String {
 pub fn empty_trash(db: &Mutex<Storage>) -> Result<Outcome, String> {
     logged(db, TRASH_RULE, &trash_target(), "delete", || {
         trash::empty().map_err(|e| e.to_string())
+    })
+}
+
+/// Deletes the contents of one Windows system folder. The caller asks the user first: this
+/// cannot be undone, and it needs administrator rights.
+pub fn clean_system(db: &Mutex<Storage>, id: &str) -> Result<Outcome, String> {
+    logged(db, &format!("provider.system.{id}"), id, "delete", || {
+        system::clean(id).map_err(|e| e.to_string())
     })
 }
 

@@ -452,3 +452,33 @@ fn the_command_method_needs_a_rule_command() {
     let p = s.plan(&["q.cache"], CleanMethod::Command);
     assert_eq!(p.ops[0].denied, Some(DenyReason::MethodNotAllowed));
 }
+
+#[test]
+fn a_schedule_runs_only_the_enabled_undoable_rules() {
+    let s = setup("sched");
+    // t.cache has a tool command, q.cache is not enabled, sys is protected, old is Review.
+    let rules: Vec<String> = ["c.cache", "t.cache", "sys", "old"]
+        .map(String::from)
+        .into();
+    let p = crate::schedule::prepare(&s.cat, &s.ctx, &s.report, &rules, &s.db)
+        .unwrap()
+        .unwrap();
+    let names: Vec<_> = p.ops.iter().map(|o| o.rule.as_str()).collect();
+    assert_eq!(names, ["c.cache"]);
+    assert_eq!(p.method, CleanMethod::Quarantine);
+
+    let r = s.run(&p);
+    assert_eq!((r.status.as_str(), r.files), ("Completed", 2));
+    assert_eq!(s.files("c/p/Cache"), 0);
+    // Nothing else changed.
+    assert_eq!(s.files("q"), 1);
+    assert_eq!(s.files("t"), 1);
+    assert_eq!(s.files("personal"), 1);
+    let op = r.ops.iter().find(|o| o.rule == "c.cache").unwrap();
+    assert!(op.quarantine.is_some(), "a scheduled run is undoable");
+    assert!(restore(&s.ctx, &s.db, op.id).is_ok());
+
+    // No enabled rule with something to clean: no plan.
+    let none = crate::schedule::prepare(&s.cat, &s.ctx, &s.report, &["sys".into()], &s.db).unwrap();
+    assert!(none.is_none());
+}

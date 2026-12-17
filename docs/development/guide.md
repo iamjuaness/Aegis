@@ -39,6 +39,19 @@ cd apps/desktop && pnpm build
 ```
 CI runs the same commands on Windows and Linux. Security tests are in `aegis-security` and `aegis-application` (`cleanup`). A change to a deny rule needs a test.
 
+## Scan speed
+Measure with the release build:
+```
+cargo run --release -p aegis-scanner --example bench -- C:\Windows 8
+cargo run --release -p aegis-application --example bench_tree -- C:\Windows
+```
+Findings on Windows 11, 8 cores, `C:\Windows` (797k entries):
+- A scan takes 11 to 15 seconds. One worker takes 43 seconds. Four workers take 16 seconds. More than eight workers do not help.
+- 87% of the CPU time is kernel time (directory opens and file system filters). Code in Aegis is not the limit.
+- Filling the analyzer tree adds less than 1 second.
+- One message and one lock for each directory, instead of for each entry, gave no measurable gain. It was not kept.
+- The next large gain needs a different method: read the NTFS master file table. It needs administrator rights.
+
 ## Language
 Write code comments, commit messages and documents in ASD-STE100 English. The UI has English as the base language. Add every new text to both languages in `apps/desktop/src/i18n.ts`.
 

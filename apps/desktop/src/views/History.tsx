@@ -53,7 +53,7 @@ export function History() {
       <p className="muted">{h.hint}</p>
       {msg && <p>{msg}</p>}
       {rows.length === 0 ? (
-        <p>{h.empty}</p>
+        <div className="empty">{h.empty}</div>
       ) : (
         <div className="table-wrap">
           <table>
