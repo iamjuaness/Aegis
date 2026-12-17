@@ -42,6 +42,55 @@ os = "windows"
 paths = ["{app_data}/Spotify/Spotify.exe", "{local_app_data}/Microsoft/WindowsApps/Spotify.exe"]
 processes = ["spotify.exe"]
 
+[[app]]
+id = "opera"
+name = "Opera"
+os = "windows"
+paths = ["{local_app_data}/Programs/Opera/opera.exe", "{program_files}/Opera/opera.exe"]
+processes = ["opera.exe"]
+
+[[app]]
+id = "vivaldi"
+name = "Vivaldi"
+os = "windows"
+paths = ["{local_app_data}/Vivaldi/Application/vivaldi.exe", "{program_files}/Vivaldi/Application/vivaldi.exe"]
+processes = ["vivaldi.exe"]
+
+[[app]]
+id = "vscode"
+name = "Visual Studio Code"
+os = "windows"
+paths = ["{local_app_data}/Programs/Microsoft VS Code/Code.exe", "{program_files}/Microsoft VS Code/Code.exe"]
+processes = ["code.exe"]
+
+[[app]]
+id = "slack"
+name = "Slack"
+os = "windows"
+paths = ["{local_app_data}/slack/slack.exe", "{program_files}/Slack/slack.exe"]
+processes = ["slack.exe"]
+
+[[app]]
+id = "steam"
+name = "Steam"
+os = "windows"
+paths = ["{program_files_x86}/Steam/steam.exe", "{program_files}/Steam/steam.exe"]
+processes = ["steam.exe", "steamwebhelper.exe"]
+
+[[app]]
+id = "docker"
+name = "Docker Desktop"
+os = "windows"
+paths = ["{program_files}/Docker/Docker/Docker Desktop.exe"]
+processes = ["docker desktop.exe"]
+
+[[app]]
+id = "jetbrains"
+name = "JetBrains IDEs"
+os = "windows"
+paths = ["{program_files}/JetBrains", "{local_app_data}/JetBrains/Toolbox/bin/jetbrains-toolbox.exe"]
+processes = ["idea64.exe", "pycharm64.exe", "webstorm64.exe", "clion64.exe", "rider64.exe", "goland64.exe", "phpstorm64.exe", "rustrover64.exe", "datagrip64.exe", "studio64.exe"]
+
 [[rule]]
 id = "win.browser.chrome-cache"
 version = 1
@@ -282,3 +331,227 @@ name = { en = "Spotify data (not installed)", es = "Datos de Spotify (no instala
 reason = { en = "Spotify is not installed and is not running, but its data folder is still here. It can hold profiles, passwords or downloads: check it before you remove it.", es = "Spotify no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener perfiles, contraseñas o descargas: revísala antes de quitarla." }
 locations = ["{app_data}/Spotify", "{local_app_data}/Spotify"]
 examples = ["{app_data}/Spotify"]
+
+[[rule]]
+id = "win.browser.opera-cache"
+version = 1
+provider = "browser"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+app = "opera"
+close_app = true
+name = { en = "Opera cache", es = "Caché de Opera" }
+reason = { en = "Copies of web pages, scripts and images. Opera downloads them again when it needs them. Close Opera first.", es = "Copias de páginas, scripts e imágenes. Opera las descarga de nuevo cuando las necesita. Cierra Opera antes." }
+locations = ["{local_app_data}/Opera Software/Opera Stable/Cache", "{local_app_data}/Opera Software/Opera Stable/Default/Cache", "{local_app_data}/Opera Software/Opera Stable/Default/Code Cache", "{local_app_data}/Opera Software/Opera Stable/Default/GPUCache"]
+examples = ["{local_app_data}/Opera Software/Opera Stable/Cache", "{local_app_data}/Opera Software/Opera Stable/Default/Cache"]
+counter_examples = ["{local_app_data}/Opera Software/Opera Stable/Default/History", "{app_data}/Opera Software/Opera Stable/Default/Bookmarks"]
+
+[[rule]]
+id = "win.browser.vivaldi-cache"
+version = 1
+provider = "browser"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+app = "vivaldi"
+close_app = true
+name = { en = "Vivaldi cache", es = "Caché de Vivaldi" }
+reason = { en = "Copies of web pages, scripts and images. Vivaldi downloads them again when it needs them. Close Vivaldi first.", es = "Copias de páginas, scripts e imágenes. Vivaldi las descarga de nuevo cuando las necesita. Cierra Vivaldi antes." }
+locations = ["{local_app_data}/Vivaldi/User Data/*/Cache", "{local_app_data}/Vivaldi/User Data/*/Code Cache", "{local_app_data}/Vivaldi/User Data/*/GPUCache"]
+examples = ["{local_app_data}/Vivaldi/User Data/Default/Cache"]
+counter_examples = ["{local_app_data}/Vivaldi/User Data/Default/History"]
+
+[[rule]]
+id = "win.app.vscode-cache"
+version = 1
+provider = "application"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+app = "vscode"
+close_app = true
+name = { en = "Visual Studio Code cache", es = "Caché de Visual Studio Code" }
+reason = { en = "Web caches, compiled code and old extension downloads of VS Code. VS Code creates them again. Close VS Code first.", es = "Cachés web, código compilado y descargas viejas de extensiones de VS Code. VS Code los crea de nuevo. Cierra VS Code antes." }
+locations = ["{app_data}/Code/Cache", "{app_data}/Code/CachedData", "{app_data}/Code/Code Cache", "{app_data}/Code/GPUCache", "{app_data}/Code/CachedExtensionVSIXs"]
+examples = ["{app_data}/Code/CachedData", "{app_data}/Code/CachedExtensionVSIXs"]
+counter_examples = ["{app_data}/Code/User", "{app_data}/Code/Backups"]
+
+[[rule]]
+id = "win.app.slack-cache"
+version = 1
+provider = "application"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+app = "slack"
+close_app = true
+name = { en = "Slack cache", es = "Caché de Slack" }
+reason = { en = "Images and files that Slack downloads again when it needs them. Close Slack first.", es = "Imágenes y archivos que Slack descarga de nuevo cuando los necesita. Cierra Slack antes." }
+locations = ["{app_data}/Slack/Cache", "{app_data}/Slack/Code Cache", "{app_data}/Slack/GPUCache"]
+examples = ["{app_data}/Slack/Cache"]
+counter_examples = ["{app_data}/Slack/Local Storage"]
+
+[[rule]]
+id = "win.app.steam-web-cache"
+version = 1
+provider = "application"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+app = "steam"
+close_app = true
+name = { en = "Steam web cache", es = "Caché web de Steam" }
+reason = { en = "Pages of the Steam store and community. Steam downloads them again. Close Steam first.", es = "Páginas de la tienda y la comunidad de Steam. Steam las descarga de nuevo. Cierra Steam antes." }
+locations = ["{local_app_data}/Steam/htmlcache"]
+examples = ["{local_app_data}/Steam/htmlcache/Cache"]
+counter_examples = ["{local_app_data}/Steam/local.vdf"]
+
+[[rule]]
+id = "win.app.inet-cache"
+version = 1
+provider = "application"
+os = "windows"
+kind = "temporary"
+safety = "Conditional"
+risk = "low"
+method = "direct_delete"
+confidence = 85
+name = { en = "Windows internet cache", es = "Caché de internet de Windows" }
+reason = { en = "Web files that Windows components and older programs download. Files in use are skipped during the cleanup.", es = "Archivos web que descargan componentes de Windows y programas antiguos. Los archivos en uso se omiten durante la limpieza." }
+locations = ["{local_app_data}/Microsoft/Windows/INetCache"]
+examples = ["{local_app_data}/Microsoft/Windows/INetCache/IE"]
+counter_examples = ["{local_app_data}/Microsoft/Windows/INetCookies"]
+
+[[rule]]
+id = "win.app.error-reports"
+version = 1
+provider = "application"
+os = "windows"
+kind = "temporary"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+name = { en = "Error reports", es = "Informes de errores" }
+reason = { en = "Reports that Windows keeps after a program fails. They help only to send that failure to the maker.", es = "Informes que Windows guarda cuando un programa falla. Solo sirven para enviar ese fallo al fabricante." }
+locations = ["{local_app_data}/Microsoft/Windows/WER/ReportArchive", "{local_app_data}/Microsoft/Windows/WER/ReportQueue"]
+examples = ["{local_app_data}/Microsoft/Windows/WER/ReportArchive/AppCrash_x"]
+counter_examples = ["{local_app_data}/Microsoft/Windows/WER"]
+
+[[rule]]
+id = "win.orphan.opera"
+version = 1
+provider = "orphan-data"
+os = "windows"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "opera"
+when = "uninstalled"
+name = { en = "Opera data (not installed)", es = "Datos de Opera (no instalado)" }
+reason = { en = "Opera is not installed and is not running, but its data folder is still here. It can hold settings, accounts or downloads: check it before you remove it.", es = "Opera no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener ajustes, cuentas o descargas: revísala antes de quitarla." }
+locations = ["{app_data}/Opera Software", "{local_app_data}/Opera Software"]
+examples = ["{app_data}/Opera Software"]
+
+[[rule]]
+id = "win.orphan.vivaldi"
+version = 1
+provider = "orphan-data"
+os = "windows"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "vivaldi"
+when = "uninstalled"
+name = { en = "Vivaldi data (not installed)", es = "Datos de Vivaldi (no instalado)" }
+reason = { en = "Vivaldi is not installed and is not running, but its data folder is still here. It can hold settings, accounts or downloads: check it before you remove it.", es = "Vivaldi no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener ajustes, cuentas o descargas: revísala antes de quitarla." }
+locations = ["{local_app_data}/Vivaldi"]
+examples = ["{local_app_data}/Vivaldi"]
+
+[[rule]]
+id = "win.orphan.vscode"
+version = 1
+provider = "orphan-data"
+os = "windows"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "vscode"
+when = "uninstalled"
+name = { en = "Visual Studio Code data (not installed)", es = "Datos de Visual Studio Code (no instalado)" }
+reason = { en = "Visual Studio Code is not installed and is not running, but its data folder is still here. It can hold settings, accounts or downloads: check it before you remove it.", es = "Visual Studio Code no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener ajustes, cuentas o descargas: revísala antes de quitarla." }
+locations = ["{app_data}/Code"]
+examples = ["{app_data}/Code"]
+
+[[rule]]
+id = "win.orphan.slack"
+version = 1
+provider = "orphan-data"
+os = "windows"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "slack"
+when = "uninstalled"
+name = { en = "Slack data (not installed)", es = "Datos de Slack (no instalado)" }
+reason = { en = "Slack is not installed and is not running, but its data folder is still here. It can hold settings, accounts or downloads: check it before you remove it.", es = "Slack no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener ajustes, cuentas o descargas: revísala antes de quitarla." }
+locations = ["{app_data}/Slack", "{local_app_data}/slack"]
+examples = ["{app_data}/Slack"]
+
+[[rule]]
+id = "win.orphan.steam"
+version = 1
+provider = "orphan-data"
+os = "windows"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "steam"
+when = "uninstalled"
+name = { en = "Steam data (not installed)", es = "Datos de Steam (no instalado)" }
+reason = { en = "Steam is not installed and is not running, but its data folder is still here. It can hold settings, accounts or downloads: check it before you remove it.", es = "Steam no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener ajustes, cuentas o descargas: revísala antes de quitarla." }
+locations = ["{local_app_data}/Steam"]
+examples = ["{local_app_data}/Steam"]
+
+[[rule]]
+id = "win.orphan.docker"
+version = 1
+provider = "orphan-data"
+os = "windows"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "docker"
+when = "uninstalled"
+name = { en = "Docker Desktop data (not installed)", es = "Datos de Docker Desktop (no instalado)" }
+reason = { en = "Docker Desktop is not installed and is not running, but its data folder is still here. It can hold settings, accounts or downloads: check it before you remove it.", es = "Docker Desktop no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener ajustes, cuentas o descargas: revísala antes de quitarla." }
+locations = ["{local_app_data}/Docker", "{app_data}/Docker", "{app_data}/Docker Desktop"]
+examples = ["{local_app_data}/Docker"]

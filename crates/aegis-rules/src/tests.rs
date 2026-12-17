@@ -173,6 +173,23 @@ os = "OS"
 kind = "cache""#,
         ),
         (r#"method = "direct_delete""#, r#"method = "none""#),
+        // A command is a program name found on PATH, never a path.
+        (
+            r#"confidence = 90"#,
+            r#"confidence = 90
+command = ["C:/tools/x.exe", "clean"]"#,
+        ),
+        (
+            r#"confidence = 90"#,
+            r#"confidence = 90
+command = ["tool", ""]"#,
+        ),
+        // Residual data never runs a command.
+        (
+            r#"confidence = 60"#,
+            r#"confidence = 60
+command = ["tool", "clean"]"#,
+        ),
     ];
     for (from, to) in cases {
         let from = from.replace(
@@ -195,6 +212,13 @@ kind = "cache""#,
         let bad = ok.replacen(&from, &to, 1);
         assert!(parse(&bad).is_err(), "accepted: {to}");
     }
+    let cmd = ok.replacen(
+        "confidence = 90",
+        "confidence = 90
+command = [\"tool\", \"clean\"]",
+        1,
+    );
+    assert_eq!(parse(&cmd).unwrap().rules[0].command, ["tool", "clean"]);
     // Duplicate id.
     let dup = ok.replace("tool.orphan", "tool.cache");
     assert!(parse(&dup).is_err());

@@ -2,7 +2,7 @@
 
 [[rule]]
 id = "dev.npm-cache.windows"
-version = 1
+version = 2
 provider = "development"
 os = "windows"
 kind = "cache"
@@ -10,6 +10,7 @@ safety = "Safe"
 risk = "low"
 method = "direct_delete"
 confidence = 95
+command = ["npm", "cache", "clean", "--force"]
 name = { en = "npm cache", es = "Caché de npm" }
 reason = { en = "Packages that npm downloaded. npm downloads them again when a project needs them.", es = "Paquetes que npm descargó. npm los descarga de nuevo cuando un proyecto los necesita." }
 locations = ["{local_app_data}/npm-cache"]
@@ -18,7 +19,7 @@ counter_examples = ["{app_data}/npm"]
 
 [[rule]]
 id = "dev.npm-cache.linux"
-version = 1
+version = 2
 provider = "development"
 os = "linux"
 kind = "cache"
@@ -26,6 +27,7 @@ safety = "Safe"
 risk = "low"
 method = "direct_delete"
 confidence = 95
+command = ["npm", "cache", "clean", "--force"]
 name = { en = "npm cache", es = "Caché de npm" }
 reason = { en = "Packages that npm downloaded. npm downloads them again when a project needs them.", es = "Paquetes que npm descargó. npm los descarga de nuevo cuando un proyecto los necesita." }
 locations = ["{home}/.npm/_cacache"]
@@ -66,7 +68,7 @@ counter_examples = ["{data}/pnpm/store"]
 
 [[rule]]
 id = "dev.pip-cache.windows"
-version = 1
+version = 2
 provider = "development"
 os = "windows"
 kind = "cache"
@@ -74,6 +76,7 @@ safety = "Safe"
 risk = "low"
 method = "direct_delete"
 confidence = 95
+command = ["pip", "cache", "purge"]
 name = { en = "pip cache", es = "Caché de pip" }
 reason = { en = "Packages that pip downloaded or built. pip gets them again when it needs them.", es = "Paquetes que pip descargó o compiló. pip los obtiene de nuevo cuando los necesita." }
 locations = ["{local_app_data}/pip/cache"]
@@ -82,7 +85,7 @@ counter_examples = ["{local_app_data}/pip"]
 
 [[rule]]
 id = "dev.pip-cache.linux"
-version = 1
+version = 2
 provider = "development"
 os = "linux"
 kind = "cache"
@@ -90,6 +93,7 @@ safety = "Safe"
 risk = "low"
 method = "direct_delete"
 confidence = 95
+command = ["pip", "cache", "purge"]
 name = { en = "pip cache", es = "Caché de pip" }
 reason = { en = "Packages that pip downloaded or built. pip gets them again when it needs them.", es = "Paquetes que pip descargó o compiló. pip los obtiene de nuevo cuando los necesita." }
 locations = ["{cache}/pip"]
@@ -111,3 +115,189 @@ reason = { en = "Crates that Cargo downloaded and unpacked. Cargo downloads them
 locations = ["{home}/.cargo/registry/cache", "{home}/.cargo/registry/src", "{home}/.cargo/git/checkouts"]
 examples = ["{home}/.cargo/registry/cache/index.crates.io-6f17d22bba15001f"]
 counter_examples = ["{home}/.cargo/bin", "{home}/.cargo/registry/index"]
+
+[[rule]]
+id = "dev.yarn-cache.windows"
+version = 1
+provider = "package-manager"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+command = ["yarn", "cache", "clean"]
+name = { en = "Yarn cache", es = "Caché de Yarn" }
+reason = { en = "Packages that Yarn downloaded. Yarn downloads them again when a project needs them.", es = "Paquetes que Yarn descargó. Yarn los descarga de nuevo cuando un proyecto los necesita." }
+locations = ["{local_app_data}/Yarn/Cache"]
+examples = ["{local_app_data}/Yarn/Cache/v6"]
+counter_examples = ["{local_app_data}/Yarn/bin"]
+
+[[rule]]
+id = "dev.yarn-cache.linux"
+version = 1
+provider = "package-manager"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+command = ["yarn", "cache", "clean"]
+name = { en = "Yarn cache", es = "Caché de Yarn" }
+reason = { en = "Packages that Yarn downloaded. Yarn downloads them again when a project needs them.", es = "Paquetes que Yarn descargó. Yarn los descarga de nuevo cuando un proyecto los necesita." }
+locations = ["{cache}/yarn"]
+examples = ["{cache}/yarn/v6"]
+counter_examples = ["{config}/yarn"]
+
+[[rule]]
+id = "dev.uv-cache.windows"
+version = 1
+provider = "package-manager"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+command = ["uv", "cache", "clean"]
+name = { en = "uv cache", es = "Caché de uv" }
+reason = { en = "Python packages that uv downloaded or built. uv gets them again when it needs them.", es = "Paquetes de Python que uv descargó o compiló. uv los obtiene de nuevo cuando los necesita." }
+locations = ["{local_app_data}/uv/cache"]
+examples = ["{local_app_data}/uv/cache/wheels-v5"]
+counter_examples = ["{local_app_data}/uv/python"]
+
+[[rule]]
+id = "dev.uv-cache.linux"
+version = 1
+provider = "package-manager"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+command = ["uv", "cache", "clean"]
+name = { en = "uv cache", es = "Caché de uv" }
+reason = { en = "Python packages that uv downloaded or built. uv gets them again when it needs them.", es = "Paquetes de Python que uv descargó o compiló. uv los obtiene de nuevo cuando los necesita." }
+locations = ["{cache}/uv"]
+examples = ["{cache}/uv/wheels-v5"]
+counter_examples = ["{data}/uv/python"]
+
+[[rule]]
+id = "dev.nuget-cache.windows"
+version = 1
+provider = "package-manager"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+command = ["dotnet", "nuget", "locals", "http-cache", "--clear"]
+name = { en = "NuGet HTTP cache", es = "Caché HTTP de NuGet" }
+reason = { en = "Package downloads of NuGet. NuGet downloads them again when a project needs them. Installed packages stay.", es = "Descargas de paquetes de NuGet. NuGet las descarga de nuevo cuando un proyecto las necesita. Los paquetes instalados se quedan." }
+locations = ["{local_app_data}/NuGet/v3-cache"]
+examples = ["{local_app_data}/NuGet/v3-cache/abc$ps_api.nuget.org_v3_index.json"]
+counter_examples = ["{home}/.nuget/packages"]
+
+[[rule]]
+id = "dev.nuget-cache.linux"
+version = 1
+provider = "package-manager"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+command = ["dotnet", "nuget", "locals", "http-cache", "--clear"]
+name = { en = "NuGet HTTP cache", es = "Caché HTTP de NuGet" }
+reason = { en = "Package downloads of NuGet. NuGet downloads them again when a project needs them. Installed packages stay.", es = "Descargas de paquetes de NuGet. NuGet las descarga de nuevo cuando un proyecto las necesita. Los paquetes instalados se quedan." }
+locations = ["{data}/NuGet/v3-cache"]
+examples = ["{data}/NuGet/v3-cache/abc"]
+counter_examples = ["{home}/.nuget/packages"]
+
+[[rule]]
+id = "dev.go-build-cache.windows"
+version = 1
+provider = "development"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+command = ["go", "clean", "-cache"]
+name = { en = "Go build cache", es = "Caché de compilación de Go" }
+reason = { en = "Build results of Go. Go builds them again; the next build is slower.", es = "Resultados de compilación de Go. Go los compila de nuevo; la próxima compilación es más lenta." }
+locations = ["{local_app_data}/go-build"]
+examples = ["{local_app_data}/go-build/00"]
+
+[[rule]]
+id = "dev.go-build-cache.linux"
+version = 1
+provider = "development"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+command = ["go", "clean", "-cache"]
+name = { en = "Go build cache", es = "Caché de compilación de Go" }
+reason = { en = "Build results of Go. Go builds them again; the next build is slower.", es = "Resultados de compilación de Go. Go los compila de nuevo; la próxima compilación es más lenta." }
+locations = ["{cache}/go-build"]
+examples = ["{cache}/go-build/00"]
+
+[[rule]]
+id = "dev.gradle-cache"
+version = 1
+provider = "development"
+os = "any"
+kind = "cache"
+safety = "Safe"
+risk = "medium"
+method = "quarantine"
+confidence = 85
+name = { en = "Gradle cache", es = "Caché de Gradle" }
+reason = { en = "Dependencies and build results of Gradle. Gradle downloads and builds them again; the next build is slower.", es = "Dependencias y resultados de compilación de Gradle. Gradle los descarga y compila de nuevo; la próxima compilación es más lenta." }
+locations = ["{home}/.gradle/caches"]
+examples = ["{home}/.gradle/caches/modules-2"]
+counter_examples = ["{home}/.gradle/gradle.properties", "{home}/.gradle/wrapper"]
+
+[[rule]]
+id = "dev.jetbrains-cache.windows"
+version = 1
+provider = "development"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+app = "jetbrains"
+close_app = true
+name = { en = "JetBrains IDE caches", es = "Cachés de IDE de JetBrains" }
+reason = { en = "Caches and indexes of JetBrains IDEs. The IDE creates them again when it opens a project. Close the IDE first.", es = "Cachés e índices de los IDE de JetBrains. El IDE los crea de nuevo cuando abre un proyecto. Cierra el IDE antes." }
+locations = ["{local_app_data}/JetBrains/*/caches", "{local_app_data}/JetBrains/*/index", "{local_app_data}/JetBrains/*/jcef_cache"]
+examples = ["{local_app_data}/JetBrains/IntelliJIdea2024.3/caches", "{local_app_data}/JetBrains/PyCharm2024.3/index"]
+counter_examples = ["{local_app_data}/JetBrains/IntelliJIdea2024.3/plugins", "{app_data}/JetBrains/IntelliJIdea2024.3/options"]
+
+[[rule]]
+id = "dev.jetbrains-cache.linux"
+version = 1
+provider = "development"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+app = "jetbrains"
+close_app = true
+name = { en = "JetBrains IDE caches", es = "Cachés de IDE de JetBrains" }
+reason = { en = "Caches and indexes of JetBrains IDEs. The IDE creates them again when it opens a project. Close the IDE first.", es = "Cachés e índices de los IDE de JetBrains. El IDE los crea de nuevo cuando abre un proyecto. Cierra el IDE antes." }
+locations = ["{cache}/JetBrains/*/caches", "{cache}/JetBrains/*/index", "{cache}/JetBrains/*/jcef_cache"]
+examples = ["{cache}/JetBrains/IntelliJIdea2024.3/caches"]
+counter_examples = ["{data}/JetBrains/IntelliJIdea2024.3/plugins", "{config}/JetBrains/IntelliJIdea2024.3/options"]

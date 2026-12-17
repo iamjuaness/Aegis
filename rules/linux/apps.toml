@@ -42,6 +42,48 @@ os = "linux"
 paths = ["/usr/bin/spotify", "/snap/bin/spotify", "/var/lib/flatpak/app/com.spotify.Client"]
 processes = ["spotify"]
 
+[[app]]
+id = "opera"
+name = "Opera"
+os = "linux"
+paths = ["/usr/bin/opera", "/snap/bin/opera", "/var/lib/flatpak/app/com.opera.Opera"]
+processes = ["opera"]
+
+[[app]]
+id = "vivaldi"
+name = "Vivaldi"
+os = "linux"
+paths = ["/usr/bin/vivaldi", "/opt/vivaldi/vivaldi"]
+processes = ["vivaldi-bin"]
+
+[[app]]
+id = "vscode"
+name = "Visual Studio Code"
+os = "linux"
+paths = ["/usr/bin/code", "/usr/share/code/code", "/snap/bin/code", "/var/lib/flatpak/app/com.visualstudio.code"]
+processes = ["code"]
+
+[[app]]
+id = "slack"
+name = "Slack"
+os = "linux"
+paths = ["/usr/bin/slack", "/snap/bin/slack", "/var/lib/flatpak/app/com.slack.Slack"]
+processes = ["slack"]
+
+[[app]]
+id = "steam"
+name = "Steam"
+os = "linux"
+paths = ["/usr/bin/steam", "/usr/games/steam", "/var/lib/flatpak/app/com.valvesoftware.Steam"]
+processes = ["steam", "steamwebhelper"]
+
+[[app]]
+id = "jetbrains"
+name = "JetBrains IDEs"
+os = "linux"
+paths = ["{data}/JetBrains/Toolbox/bin/jetbrains-toolbox", "/opt/jetbrains", "/snap/bin/intellij-idea-community"]
+processes = ["idea", "pycharm", "webstorm", "clion", "rider", "goland", "phpstorm", "rustrover", "datagrip", "studio"]
+
 [[rule]]
 id = "linux.browser.chrome-cache"
 version = 1
@@ -266,3 +308,161 @@ name = { en = "Spotify data (not installed)", es = "Datos de Spotify (no instala
 reason = { en = "Spotify is not installed and is not running, but its data folder is still here. It can hold profiles, passwords or downloads: check it before you remove it.", es = "Spotify no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener perfiles, contraseñas o descargas: revísala antes de quitarla." }
 locations = ["{config}/spotify", "{cache}/spotify"]
 examples = ["{config}/spotify"]
+
+[[rule]]
+id = "linux.browser.opera-cache"
+version = 1
+provider = "browser"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+app = "opera"
+close_app = true
+name = { en = "Opera cache", es = "Caché de Opera" }
+reason = { en = "Copies of web pages, scripts and images. Opera downloads them again when it needs them. Close Opera first.", es = "Copias de páginas, scripts e imágenes. Opera las descarga de nuevo cuando las necesita. Cierra Opera antes." }
+locations = ["{cache}/opera/Cache", "{cache}/opera/Code Cache", "{config}/opera/GPUCache"]
+examples = ["{cache}/opera/Cache"]
+counter_examples = ["{config}/opera/History"]
+
+[[rule]]
+id = "linux.browser.vivaldi-cache"
+version = 1
+provider = "browser"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+app = "vivaldi"
+close_app = true
+name = { en = "Vivaldi cache", es = "Caché de Vivaldi" }
+reason = { en = "Copies of web pages, scripts and images. Vivaldi downloads them again when it needs them. Close Vivaldi first.", es = "Copias de páginas, scripts e imágenes. Vivaldi las descarga de nuevo cuando las necesita. Cierra Vivaldi antes." }
+locations = ["{cache}/vivaldi/*/Cache", "{cache}/vivaldi/*/Code Cache", "{config}/vivaldi/*/GPUCache"]
+examples = ["{cache}/vivaldi/Default/Cache"]
+counter_examples = ["{config}/vivaldi/Default/History"]
+
+[[rule]]
+id = "linux.app.vscode-cache"
+version = 1
+provider = "application"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+app = "vscode"
+close_app = true
+name = { en = "Visual Studio Code cache", es = "Caché de Visual Studio Code" }
+reason = { en = "Web caches, compiled code and old extension downloads of VS Code. VS Code creates them again. Close VS Code first.", es = "Cachés web, código compilado y descargas viejas de extensiones de VS Code. VS Code los crea de nuevo. Cierra VS Code antes." }
+locations = ["{config}/Code/Cache", "{config}/Code/CachedData", "{config}/Code/Code Cache", "{config}/Code/GPUCache", "{config}/Code/CachedExtensionVSIXs"]
+examples = ["{config}/Code/CachedData"]
+counter_examples = ["{config}/Code/User"]
+
+[[rule]]
+id = "linux.app.slack-cache"
+version = 1
+provider = "application"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+app = "slack"
+close_app = true
+name = { en = "Slack cache", es = "Caché de Slack" }
+reason = { en = "Images and files that Slack downloads again when it needs them. Close Slack first.", es = "Imágenes y archivos que Slack descarga de nuevo cuando los necesita. Cierra Slack antes." }
+locations = ["{config}/Slack/Cache", "{config}/Slack/Code Cache", "{config}/Slack/GPUCache"]
+examples = ["{config}/Slack/Cache"]
+counter_examples = ["{config}/Slack/Local Storage"]
+
+[[rule]]
+id = "linux.app.steam-web-cache"
+version = 1
+provider = "application"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+app = "steam"
+close_app = true
+name = { en = "Steam web cache", es = "Caché web de Steam" }
+reason = { en = "Pages of the Steam store and community. Steam downloads them again. Close Steam first.", es = "Páginas de la tienda y la comunidad de Steam. Steam las descarga de nuevo. Cierra Steam antes." }
+locations = ["{data}/Steam/appcache/httpcache", "{data}/Steam/config/htmlcache"]
+examples = ["{data}/Steam/appcache/httpcache"]
+counter_examples = ["{data}/Steam/steamapps"]
+
+[[rule]]
+id = "linux.orphan.opera"
+version = 1
+provider = "orphan-data"
+os = "linux"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "opera"
+when = "uninstalled"
+name = { en = "Opera data (not installed)", es = "Datos de Opera (no instalado)" }
+reason = { en = "Opera is not installed and is not running, but its data folder is still here. It can hold settings, accounts or downloads: check it before you remove it.", es = "Opera no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener ajustes, cuentas o descargas: revísala antes de quitarla." }
+locations = ["{config}/opera", "{cache}/opera"]
+examples = ["{config}/opera"]
+
+[[rule]]
+id = "linux.orphan.vivaldi"
+version = 1
+provider = "orphan-data"
+os = "linux"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "vivaldi"
+when = "uninstalled"
+name = { en = "Vivaldi data (not installed)", es = "Datos de Vivaldi (no instalado)" }
+reason = { en = "Vivaldi is not installed and is not running, but its data folder is still here. It can hold settings, accounts or downloads: check it before you remove it.", es = "Vivaldi no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener ajustes, cuentas o descargas: revísala antes de quitarla." }
+locations = ["{config}/vivaldi", "{cache}/vivaldi"]
+examples = ["{config}/vivaldi"]
+
+[[rule]]
+id = "linux.orphan.vscode"
+version = 1
+provider = "orphan-data"
+os = "linux"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "vscode"
+when = "uninstalled"
+name = { en = "Visual Studio Code data (not installed)", es = "Datos de Visual Studio Code (no instalado)" }
+reason = { en = "Visual Studio Code is not installed and is not running, but its data folder is still here. It can hold settings, accounts or downloads: check it before you remove it.", es = "Visual Studio Code no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener ajustes, cuentas o descargas: revísala antes de quitarla." }
+locations = ["{config}/Code"]
+examples = ["{config}/Code"]
+
+[[rule]]
+id = "linux.orphan.slack"
+version = 1
+provider = "orphan-data"
+os = "linux"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "slack"
+when = "uninstalled"
+name = { en = "Slack data (not installed)", es = "Datos de Slack (no instalado)" }
+reason = { en = "Slack is not installed and is not running, but its data folder is still here. It can hold settings, accounts or downloads: check it before you remove it.", es = "Slack no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener ajustes, cuentas o descargas: revísala antes de quitarla." }
+locations = ["{config}/Slack"]
+examples = ["{config}/Slack"]
