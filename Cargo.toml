@@ -18,6 +18,7 @@ aegis-platform = { path = "crates/aegis-platform" }
 aegis-scanner = { path = "crates/aegis-scanner" }
 aegis-analyzer = { path = "crates/aegis-analyzer" }
 aegis-rules = { path = "crates/aegis-rules" }
+aegis-cleaner = { path = "crates/aegis-cleaner" }
 aegis-application = { path = "crates/aegis-application" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 
