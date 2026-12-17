@@ -104,6 +104,7 @@ export const useStore = create<State>((set, get) => ({
       set({ scanning: false, result: { id, status, data }, progress: data.metrics ?? get().progress }),
     );
     await get().checkUpdate(); // busqueda automatica al abrir la app
+    setInterval(() => get().checkUpdate(), 4 * 3600 * 1000);
   },
   setChannel: async (c) => {
     await ipc.setSetting("update_channel", c);
@@ -114,7 +115,12 @@ export const useStore = create<State>((set, get) => ({
       set({ update: await ipc.checkUpdate(get().channel), status: "" });
     } catch (e) {
       set({ status: dict[get().lang].status.checkFailed(String(e)) });
+      return;
     }
+    // The update installs by itself, but never while a scan or a cleanup runs: the app
+    // restarts at the end. The next check (every 4 hours) tries again.
+    const s = get();
+    if (s.update && !s.scanning && !s.cleaning) await s.install();
   },
   install: async () => {
     const t = dict[get().lang].status;
