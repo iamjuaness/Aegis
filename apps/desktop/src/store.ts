@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { detectLang, dict, Lang } from "./i18n";
 import { AppInfo, Channel, ipc, Metrics, onEvent, ScanResult, UpdateInfo } from "./ipc";
 
-export type View = "dashboard" | "scan" | "settings";
+export type View = "dashboard" | "scan" | "recommendations" | "settings";
 
 // El canal por defecto sale de la version instalada (0.2.0-beta.1 -> beta).
 const channelOf = (v: string): Channel => (v.includes("alpha") ? "alpha" : v.includes("beta") ? "beta" : "stable");

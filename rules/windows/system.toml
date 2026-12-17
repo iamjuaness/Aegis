@@ -1,0 +1,58 @@
+# Windows System provider: protected components (spec 4.2).
+# A protected rule marks a location that Aegis never cleans. It also stops the search for
+# other rules below it.
+
+[[rule]]
+id = "win.system.os"
+version = 1
+provider = "windows-system"
+os = "windows"
+kind = "protected"
+safety = "Protected"
+risk = "high"
+method = "none"
+confidence = 100
+name = { en = "Windows folder", es = "Carpeta de Windows" }
+reason = { en = "Operating system files. Removing them can stop Windows from starting.", es = "Archivos del sistema operativo. Eliminarlos puede impedir que Windows arranque." }
+locations = ["{windows}"]
+examples = ["{windows}/System32/drivers", "{windows}/WinSxS"]
+counter_examples = ["{system_drive}/Users"]
+
+[[rule]]
+id = "win.system.programs"
+version = 1
+provider = "windows-system"
+os = "windows"
+kind = "protected"
+safety = "Protected"
+risk = "high"
+method = "none"
+confidence = 100
+name = { en = "Installed programs", es = "Programas instalados" }
+reason = { en = "Program files. Use the uninstaller of each program to remove it.", es = "Archivos de programas. Usa el desinstalador de cada programa para quitarlo." }
+locations = ["{program_files}", "{program_files_x86}", "{program_data}/Microsoft"]
+examples = ["{program_files}/App/app.exe", "{program_data}/Microsoft/Windows"]
+counter_examples = ["{program_data}/Other"]
+
+[[rule]]
+id = "win.system.volume"
+version = 1
+provider = "windows-system"
+os = "windows"
+kind = "protected"
+safety = "Protected"
+risk = "high"
+method = "none"
+confidence = 100
+name = { en = "System files of the drive", es = "Archivos de sistema de la unidad" }
+reason = { en = "Restore points, recovery tools, the Recycle Bin, and the page, swap and hibernation files. Windows manages them.", es = "Puntos de restauración, herramientas de recuperación, la Papelera y los archivos de paginación, intercambio e hibernación. Windows los administra." }
+locations = [
+    "{system_drive}/System Volume Information",
+    "{system_drive}/$Recycle.Bin",
+    "{system_drive}/Recovery",
+    "{system_drive}/pagefile.sys",
+    "{system_drive}/swapfile.sys",
+    "{system_drive}/hiberfil.sys",
+]
+examples = ["{system_drive}/pagefile.sys", "{system_drive}/$Recycle.Bin/S-1-5-21"]
+counter_examples = ["{system_drive}/data.sys"]

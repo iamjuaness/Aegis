@@ -80,6 +80,8 @@ struct Node {
     kind: EntryKind,
     /// False for an id that the scan never delivered (gap).
     present: bool,
+    /// File with more than one hard link.
+    shared: bool,
 }
 
 impl Node {
@@ -96,6 +98,7 @@ impl Node {
         allocated: 0,
         kind: EntryKind::Dir,
         present: false,
+        shared: false,
     };
 }
 
@@ -140,6 +143,7 @@ impl TreeBuilder {
             allocated: e.allocated_size,
             kind: e.kind,
             present: true,
+            shared: e.shared,
             ..Node::EMPTY
         };
         self.names.push_str(&name);
@@ -510,6 +514,39 @@ impl Tree {
             value: Self::value(n, m),
             children,
         }
+    }
+
+    /// Depth-first walk from the roots. `visit(id, name, parent_state)` gets the parent's
+    /// state (`init` for a root) and returns the state for the children, or None to skip them.
+    /// A root's name is its full path.
+    pub fn walk<S>(&self, init: &S, mut visit: impl FnMut(u32, &str, &S) -> Option<S>) {
+        for &r in &self.roots {
+            let Some(s) = visit(r, self.name(&self.nodes[r as usize]), init) else {
+                continue;
+            };
+            let mut stack = vec![(r, s)];
+            while let Some((id, s)) = stack.pop() {
+                for &k in self.kids(&self.nodes[id as usize]) {
+                    if let Some(ks) = visit(k, self.name(&self.nodes[k as usize]), &s) {
+                        stack.push((k, ks));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Disk bytes below `id` (or of `id` itself) that belong to files with other hard links.
+    /// Deleting them does not free that space.
+    pub fn shared_allocated(&self, id: u32) -> u64 {
+        let Some(n) = self.get(id) else { return 0 };
+        let own = if n.shared { n.allocated } else { 0 };
+        own + self
+            .descendants(id)
+            .into_iter()
+            .map(|i| &self.nodes[i as usize])
+            .filter(|n| n.shared && n.kind == EntryKind::File)
+            .map(|n| n.allocated)
+            .sum::<u64>()
     }
 
     /// Per extension and per category totals for the files below `id`.

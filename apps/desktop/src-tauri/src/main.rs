@@ -263,6 +263,23 @@ fn analyzer_get_details(analysis: State<Analysis>, node: u32) -> Result<Details,
     })
 }
 
+/// Recommendations for the last scan. It reads the application state again on each call, so
+/// the result follows installs, removals and running apps.
+#[tauri::command]
+async fn intelligence_run(
+    app: AppHandle,
+) -> Result<aegis_application::intelligence::Report, String> {
+    // A blocking thread: the process list and the walk must not block the UI thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let a = app.state::<Analysis>();
+        let g = a.0.read().map_err(|e| e.to_string())?;
+        let t = g.as_ref().ok_or("no scan results")?;
+        Ok(aegis_application::intelligence::run(t))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -287,7 +304,8 @@ fn main() {
             analyzer_get_tree,
             analyzer_get_treemap,
             analyzer_get_extensions,
-            analyzer_get_details
+            analyzer_get_details,
+            intelligence_run
         ])
         .run(tauri::generate_context!())
         .expect("Aegis could not start");

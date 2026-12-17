@@ -18,4 +18,5 @@ aegis-platform.workspace = true
 aegis-storage.workspace = true
 aegis-scanner.workspace = true
 aegis-analyzer.workspace = true
+aegis-application.workspace = true
 tauri-plugin-dialog = "2"

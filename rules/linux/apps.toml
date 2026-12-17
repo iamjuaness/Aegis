@@ -1,0 +1,268 @@
+# Linux applications: detection, caches, temporary files and residual data.
+
+[[app]]
+id = "chrome"
+name = "Google Chrome"
+os = "linux"
+paths = ["/usr/bin/google-chrome", "/opt/google/chrome/chrome", "/var/lib/flatpak/app/com.google.Chrome", "{data}/flatpak/app/com.google.Chrome"]
+processes = ["chrome"]
+
+[[app]]
+id = "chromium"
+name = "Chromium"
+os = "linux"
+paths = ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium", "/var/lib/flatpak/app/org.chromium.Chromium"]
+processes = ["chromium", "chromium-browser"]
+
+[[app]]
+id = "brave"
+name = "Brave"
+os = "linux"
+paths = ["/usr/bin/brave-browser", "/opt/brave.com/brave/brave", "/var/lib/flatpak/app/com.brave.Browser"]
+processes = ["brave"]
+
+[[app]]
+id = "firefox"
+name = "Mozilla Firefox"
+os = "linux"
+paths = ["/usr/bin/firefox", "/usr/lib/firefox/firefox", "/snap/bin/firefox", "/var/lib/flatpak/app/org.mozilla.firefox"]
+processes = ["firefox", "firefox-bin"]
+
+[[app]]
+id = "discord"
+name = "Discord"
+os = "linux"
+paths = ["/usr/bin/discord", "/opt/discord/Discord", "/snap/bin/discord", "/var/lib/flatpak/app/com.discordapp.Discord"]
+processes = ["discord", "Discord"]
+
+[[app]]
+id = "spotify"
+name = "Spotify"
+os = "linux"
+paths = ["/usr/bin/spotify", "/snap/bin/spotify", "/var/lib/flatpak/app/com.spotify.Client"]
+processes = ["spotify"]
+
+[[rule]]
+id = "linux.browser.chrome-cache"
+version = 1
+provider = "browser"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+app = "chrome"
+close_app = true
+name = { en = "Chrome cache", es = "Caché de Chrome" }
+reason = { en = "Copies of web pages, scripts and images. Chrome downloads them again when it needs them. Close Chrome first.", es = "Copias de páginas, scripts e imágenes. Chrome las descarga de nuevo cuando las necesita. Cierra Chrome antes." }
+locations = ["{cache}/google-chrome/*/Cache", "{cache}/google-chrome/*/Code Cache", "{config}/google-chrome/*/GPUCache"]
+examples = ["{cache}/google-chrome/Default/Cache", "{config}/google-chrome/Default/GPUCache"]
+counter_examples = ["{config}/google-chrome/Default/History"]
+
+[[rule]]
+id = "linux.browser.chromium-cache"
+version = 1
+provider = "browser"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+app = "chromium"
+close_app = true
+name = { en = "Chromium cache", es = "Caché de Chromium" }
+reason = { en = "Copies of web pages, scripts and images. Chromium downloads them again when it needs them. Close Chromium first.", es = "Copias de páginas, scripts e imágenes. Chromium las descarga de nuevo cuando las necesita. Cierra Chromium antes." }
+locations = ["{cache}/chromium/*/Cache", "{cache}/chromium/*/Code Cache", "{config}/chromium/*/GPUCache"]
+examples = ["{cache}/chromium/Default/Cache", "{config}/chromium/Default/GPUCache"]
+counter_examples = ["{config}/chromium/Default/History"]
+
+[[rule]]
+id = "linux.browser.brave-cache"
+version = 1
+provider = "browser"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+app = "brave"
+close_app = true
+name = { en = "Brave cache", es = "Caché de Brave" }
+reason = { en = "Copies of web pages, scripts and images. Brave downloads them again when it needs them. Close Brave first.", es = "Copias de páginas, scripts e imágenes. Brave las descarga de nuevo cuando las necesita. Cierra Brave antes." }
+locations = ["{cache}/BraveSoftware/Brave-Browser/*/Cache", "{cache}/BraveSoftware/Brave-Browser/*/Code Cache", "{config}/BraveSoftware/Brave-Browser/*/GPUCache"]
+examples = ["{cache}/BraveSoftware/Brave-Browser/Default/Cache", "{config}/BraveSoftware/Brave-Browser/Default/GPUCache"]
+counter_examples = ["{config}/BraveSoftware/Brave-Browser/Default/History"]
+
+[[rule]]
+id = "linux.browser.firefox-cache"
+version = 1
+provider = "browser"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+app = "firefox"
+close_app = true
+name = { en = "Firefox cache", es = "Caché de Firefox" }
+reason = { en = "Copies of web pages, scripts and images. Firefox downloads them again when it needs them. Close Firefox first.", es = "Copias de páginas, scripts e imágenes. Firefox las descarga de nuevo cuando las necesita. Cierra Firefox antes." }
+locations = ["{cache}/mozilla/firefox/*/cache2", "{cache}/mozilla/firefox/*/startupCache"]
+examples = ["{cache}/mozilla/firefox/abc.default/cache2"]
+counter_examples = ["{home}/.mozilla/firefox/abc.default/cache2"]
+
+[[rule]]
+id = "linux.app.discord-cache"
+version = 1
+provider = "application"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+app = "discord"
+close_app = true
+name = { en = "Discord cache", es = "Caché de Discord" }
+reason = { en = "Images and files that Discord downloads again when it needs them. Close Discord first.", es = "Imágenes y archivos que Discord descarga de nuevo cuando los necesita. Cierra Discord antes." }
+locations = ["{config}/discord/Cache", "{config}/discord/Code Cache", "{config}/discord/GPUCache"]
+examples = ["{config}/discord/Cache"]
+counter_examples = ["{config}/discord/Local Storage"]
+
+[[rule]]
+id = "linux.app.spotify-cache"
+version = 1
+provider = "application"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "medium"
+method = "direct_delete"
+confidence = 85
+app = "spotify"
+when = "installed"
+close_app = true
+name = { en = "Spotify cache", es = "Caché de Spotify" }
+reason = { en = "Songs and images that Spotify keeps to play them faster. Downloaded music for offline use can be in this folder too. Close Spotify first.", es = "Canciones e imágenes que Spotify guarda para reproducirlas más rápido. La música descargada sin conexión también puede estar aquí. Cierra Spotify antes." }
+locations = ["{cache}/spotify"]
+examples = ["{cache}/spotify/Data"]
+counter_examples = ["{config}/spotify"]
+
+[[rule]]
+id = "linux.app.thumbnails"
+version = 1
+provider = "application"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+name = { en = "Thumbnail cache", es = "Caché de miniaturas" }
+reason = { en = "Small previews of images and videos. The file manager creates them again.", es = "Vistas previas pequeñas de imágenes y videos. El gestor de archivos las crea de nuevo." }
+locations = ["{cache}/thumbnails"]
+examples = ["{cache}/thumbnails/large"]
+
+[[rule]]
+id = "linux.app.flatpak-cache"
+version = 1
+provider = "application"
+os = "linux"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 85
+name = { en = "Flatpak application caches", es = "Cachés de aplicaciones Flatpak" }
+reason = { en = "The cache folder of each Flatpak application. The application creates it again. Close the application first.", es = "La carpeta de caché de cada aplicación Flatpak. La aplicación la crea de nuevo. Cierra la aplicación antes." }
+locations = ["{home}/.var/app/*/cache"]
+examples = ["{home}/.var/app/org.gimp.GIMP/cache"]
+counter_examples = ["{home}/.var/app/org.gimp.GIMP/config"]
+
+[[rule]]
+id = "linux.orphan.chrome"
+version = 1
+provider = "orphan-data"
+os = "linux"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "chrome"
+when = "uninstalled"
+name = { en = "Google Chrome data (not installed)", es = "Datos de Google Chrome (no instalado)" }
+reason = { en = "Google Chrome is not installed and is not running, but its data folder is still here. It can hold profiles, passwords or downloads: check it before you remove it.", es = "Google Chrome no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener perfiles, contraseñas o descargas: revísala antes de quitarla." }
+locations = ["{config}/google-chrome", "{cache}/google-chrome"]
+examples = ["{config}/google-chrome"]
+
+[[rule]]
+id = "linux.orphan.chromium"
+version = 1
+provider = "orphan-data"
+os = "linux"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "chromium"
+when = "uninstalled"
+name = { en = "Chromium data (not installed)", es = "Datos de Chromium (no instalado)" }
+reason = { en = "Chromium is not installed and is not running, but its data folder is still here. It can hold profiles, passwords or downloads: check it before you remove it.", es = "Chromium no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener perfiles, contraseñas o descargas: revísala antes de quitarla." }
+locations = ["{config}/chromium", "{cache}/chromium"]
+examples = ["{config}/chromium"]
+
+[[rule]]
+id = "linux.orphan.brave"
+version = 1
+provider = "orphan-data"
+os = "linux"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "brave"
+when = "uninstalled"
+name = { en = "Brave data (not installed)", es = "Datos de Brave (no instalado)" }
+reason = { en = "Brave is not installed and is not running, but its data folder is still here. It can hold profiles, passwords or downloads: check it before you remove it.", es = "Brave no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener perfiles, contraseñas o descargas: revísala antes de quitarla." }
+locations = ["{config}/BraveSoftware/Brave-Browser", "{cache}/BraveSoftware/Brave-Browser"]
+examples = ["{config}/BraveSoftware/Brave-Browser"]
+
+[[rule]]
+id = "linux.orphan.discord"
+version = 1
+provider = "orphan-data"
+os = "linux"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "discord"
+when = "uninstalled"
+name = { en = "Discord data (not installed)", es = "Datos de Discord (no instalado)" }
+reason = { en = "Discord is not installed and is not running, but its data folder is still here. It can hold profiles, passwords or downloads: check it before you remove it.", es = "Discord no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener perfiles, contraseñas o descargas: revísala antes de quitarla." }
+locations = ["{config}/discord"]
+examples = ["{config}/discord"]
+
+[[rule]]
+id = "linux.orphan.spotify"
+version = 1
+provider = "orphan-data"
+os = "linux"
+kind = "residual"
+safety = "Review"
+risk = "medium"
+method = "quarantine"
+confidence = 60
+app = "spotify"
+when = "uninstalled"
+name = { en = "Spotify data (not installed)", es = "Datos de Spotify (no instalado)" }
+reason = { en = "Spotify is not installed and is not running, but its data folder is still here. It can hold profiles, passwords or downloads: check it before you remove it.", es = "Spotify no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener perfiles, contraseñas o descargas: revísala antes de quitarla." }
+locations = ["{config}/spotify", "{cache}/spotify"]
+examples = ["{config}/spotify"]

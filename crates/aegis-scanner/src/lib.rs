@@ -34,6 +34,8 @@ pub struct Entry {
     pub allocated_size: u64,
     /// Solo disponible sin costo extra en Unix; en Windows se completa bajo demanda.
     pub identity: Option<FileIdentity>,
+    /// File with more than one hard link. Deleting this path does not free its space.
+    pub shared: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -153,6 +155,17 @@ fn identity_of(_: &std::fs::Metadata) -> Option<FileIdentity> {
     None
 }
 
+#[cfg(unix)]
+fn is_shared(md: &std::fs::Metadata) -> bool {
+    md.is_file() && std::os::unix::fs::MetadataExt::nlink(md) > 1
+}
+// shortcut: Windows gives the link count only through an open handle (one more system call for
+// each file), so hard links are not detected. Add it if stores with hard links (pnpm) need it.
+#[cfg(not(unix))]
+fn is_shared(_: &std::fs::Metadata) -> bool {
+    false
+}
+
 struct Queue {
     stack: Mutex<Vec<Job>>,
     cv: Condvar,
@@ -245,6 +258,7 @@ fn walk_dir(q: &Queue, tx: &std::sync::mpsc::SyncSender<Msg>, job: &Job, one_fs:
             logical_size: logical,
             allocated_size: alloc,
             identity: identity_of(&md),
+            shared: is_shared(&md),
         };
         if tx.send(Msg::Entry(e)).is_err() {
             return; // consumidor termino
@@ -294,6 +308,7 @@ pub fn scan(
             logical_size: 0,
             allocated_size: 0,
             identity: identity_of(&md),
+            shared: false,
         });
         q.pending.fetch_add(1, Relaxed);
         q.stack.lock().unwrap().push(Job {

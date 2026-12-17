@@ -10,6 +10,7 @@ fn e(id: u32, parent: Option<u32>, path: &str, kind: EntryKind, size: u64) -> En
         logical_size: size,
         allocated_size: size.div_ceil(4096) * 4096,
         identity: None,
+        shared: false,
     }
 }
 
@@ -183,4 +184,35 @@ fn case_insensitive_contains() {
     assert!(contains_ci("Program Files", "files"));
     assert!(contains_ci("ÁRBOL.txt", "árbol"));
     assert!(!contains_ci("ab", "abc"));
+}
+
+#[test]
+fn walk_visits_with_parent_state_and_prunes() {
+    let t = sample();
+    let mut seen = Vec::new();
+    // State = depth. Skip the children of "b".
+    t.walk(&0u32, |id, name, &d| {
+        seen.push((id, name.to_string(), d));
+        (name != "b").then_some(d + 1)
+    });
+    seen.sort();
+    let names: Vec<_> = seen.iter().map(|(_, n, d)| format!("{n}@{d}")).collect();
+    assert_eq!(
+        names,
+        ["/root@0", "a@1", "x.jpg@2", "y.JPG@2", "b@1", "r.txt@1"]
+    );
+}
+
+#[test]
+fn shared_files_are_summed() {
+    let mut b = TreeBuilder::default();
+    let mut f = e(1, Some(0), "/s/a", EntryKind::File, 5000);
+    f.shared = true;
+    b.push(&e(0, None, "/s", EntryKind::Dir, 0));
+    b.push(&f);
+    b.push(&e(2, Some(0), "/s/b", EntryKind::File, 100));
+    let t = b.finish();
+    assert_eq!(t.shared_allocated(0), 8192);
+    assert_eq!(t.shared_allocated(1), 8192);
+    assert_eq!(t.shared_allocated(2), 0);
 }

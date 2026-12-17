@@ -66,3 +66,18 @@ tr.click { cursor: pointer; }
 .details dt { opacity: 0.65; margin-top: 6px; }
 .details dd { margin: 0; }
 .details .path { word-break: break-all; }
+.recs section { margin-bottom: 8px; }
+.totals { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); margin-bottom: 8px; }
+.totals strong { font-size: 18px; }
+.finding { border: 1px solid #8884; border-radius: 8px; padding: 6px 10px; margin-bottom: 6px; font-size: 13px; }
+.finding summary { display: flex; gap: 8px; align-items: baseline; cursor: pointer; min-width: 0; }
+.finding summary .size { font-variant-numeric: tabular-nums; flex: none; }
+.finding summary .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.finding h4 { margin: 8px 0 2px; }
+.finding ul { margin: 0; padding-left: 18px; }
+.badge { flex: none; color: #000; border-radius: 4px; padding: 0 6px; font-size: 11px; font-weight: 600; }
+.meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 2px; }
+.meta dt { opacity: 0.65; }
+.meta dd { margin: 0; }
+.apps { display: flex; gap: 6px; flex-wrap: wrap; font-size: 13px; }
+.chip { border: 1px solid #8884; border-radius: 12px; padding: 2px 10px; }
