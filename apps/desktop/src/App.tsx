@@ -5,9 +5,10 @@ import { History } from "./views/History";
 import { Recommendations } from "./views/Recommendations";
 import { Scan } from "./views/Scan";
 import { Settings } from "./views/Settings";
+import { Tools } from "./views/Tools";
 import "./styles.css";
 
-const NAV: View[] = ["dashboard", "scan", "recommendations", "history", "settings"];
+const NAV: View[] = ["dashboard", "scan", "recommendations", "tools", "history", "settings"];
 
 export function App() {
   const { view, go, init, update } = useStore();
@@ -37,6 +38,8 @@ export function App() {
           <Scan />
         ) : view === "recommendations" ? (
           <Recommendations />
+        ) : view === "tools" ? (
+          <Tools />
         ) : view === "history" ? (
           <History />
         ) : (

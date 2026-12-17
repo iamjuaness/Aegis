@@ -108,7 +108,7 @@ export type Report = {
   findings: Finding[];
   totals: { recommended: number; cleanable: number; review: number; protected: number };
 };
-export type CleanMethod = "quarantine" | "delete";
+export type CleanMethod = "quarantine" | "delete" | "command";
 export type DenyReason =
   | "protected"
   | "out_of_scope"
@@ -129,6 +129,9 @@ export type PlannedOp = {
   rule_version: number;
   name: Text;
   safety: Safety;
+  /** The plan method, or "command" when the tool of the rule cleans the location itself. */
+  method: CleanMethod;
+  command: string[];
   size: Size;
   denied: DenyReason | null;
 };
@@ -176,6 +179,18 @@ export type OperationRow = {
   restored_at: string | null;
   purged_at: string | null;
 };
+export type TrashInfo = { files: number; bytes: number };
+export type DockerStatus = { installed: boolean; build_cache: number | null; error: string | null };
+export type ToolsStatus = { trash: TrashInfo | null; trash_error: string | null; docker: DockerStatus };
+export type DupGroup = { size: number; paths: string[] };
+export type Duplicates = {
+  groups: DupGroup[];
+  total_groups: number;
+  wasted: number;
+  read: number;
+  errors: number;
+  cancelled: boolean;
+};
 export type ScanResult = { metrics?: Metrics; cancelled?: boolean; errors?: { path: string; message: string }[]; error?: string };
 
 // Unica puerta al backend: comandos y eventos tipados.
@@ -199,6 +214,12 @@ export const ipc = {
   history: () => invoke<OperationRow[]>("cleanup_history"),
   restore: (id: number) => invoke<Outcome>("quarantine_restore", { id }),
   purge: (id: number) => invoke<Outcome>("quarantine_purge", { id }),
+  toolsStatus: () => invoke<ToolsStatus>("tools_status"),
+  emptyTrash: () => invoke<Outcome>("trash_empty"),
+  dockerPrune: () => invoke<Outcome>("docker_prune"),
+  findDuplicates: (min: number) => invoke<Duplicates>("duplicates_find", { min }),
+  cancelDuplicates: () => invoke<void>("duplicates_cancel"),
+  reveal: (path: string) => invoke<void>("reveal_path", { path }),
 };
 
 type Events = {

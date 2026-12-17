@@ -8,7 +8,7 @@ import { plain } from "./Analyzer";
 export function CleanupPanel({ plan, onClose }: { plan: Plan | null; onClose: () => void }) {
   const { t, lang } = useT();
   const c = t.clean;
-  const { cleaning, cleanOps, cleanResult, cleanError, cleanDelete, clean, clearClean, go } = useStore();
+  const { cleaning, cleanOps, cleanResult, cleanError, clean, clearClean, go } = useStore();
   const [ack, setAck] = useState(false);
   const b = (n: number) => fmtBytes(n, lang);
   const n = (x: number) => fmtNum(x, lang);
@@ -19,7 +19,7 @@ export function CleanupPanel({ plan, onClose }: { plan: Plan | null; onClose: ()
 
   if (cleaning || cleanResult || cleanError) {
     const ops = cleanResult?.ops ?? cleanOps;
-    const moved = !cleanDelete;
+    const moved = ops.every((o) => o.quarantine || o.status === "Rejected");
     return (
       <div className="recs">
         <h2>{cleaning ? c.running : c.result}</h2>
@@ -33,7 +33,7 @@ export function CleanupPanel({ plan, onClose }: { plan: Plan | null; onClose: ()
           </div>
         )}
         {ops.map((o) => (
-          <OpRow key={o.id} o={o} moved={moved} />
+          <OpRow key={o.id} o={o} />
         ))}
         {!cleaning && (
           <p>
@@ -55,12 +55,17 @@ export function CleanupPanel({ plan, onClose }: { plan: Plan | null; onClose: ()
   if (!plan) return null;
   const ready = plan.ops.filter((o) => !o.denied);
   const total = ready.reduce((a, o) => a + o.size.allocated, 0);
-  const del = plan.method === "delete";
+  // A deletion or a tool command cannot be undone: the user must say so first.
+  const del = ready.some((o) => o.method !== "quarantine");
+  const viaCommand = ready.some((o) => o.method === "command");
   return (
     <div className="recs">
       <h2>{c.plan}</h2>
       <p className="muted">{c.simulation}</p>
-      <p className={del ? "warn" : ""}>{del ? c.deleteInfo : c.quarantineInfo}</p>
+      <p className={plan.method === "delete" ? "warn" : ""}>
+        {plan.method === "delete" ? c.deleteInfo : c.quarantineInfo}
+      </p>
+      {viaCommand && <p className="warn">{c.commandInfo}</p>}
       <table className="plan">
         <tbody>
           {plan.ops.map((o) => (
@@ -68,6 +73,11 @@ export function CleanupPanel({ plan, onClose }: { plan: Plan | null; onClose: ()
               <td>
                 <strong>{o.name[lang]}</strong>
                 <div className="muted rel">{plain(o.target)}</div>
+                {o.method === "command" && (
+                  <div className="muted rel">
+                    {c.viaCommand} <code>{o.command.join(" ")}</code>
+                  </div>
+                )}
               </td>
               <td className="num">{o.denied ? "" : c.willFree(b(o.size.allocated), n(o.size.files))}</td>
               <td>{o.denied ? <span className="warn">{c.deny[o.denied]}</span> : c.ready}</td>
@@ -95,7 +105,8 @@ export function CleanupPanel({ plan, onClose }: { plan: Plan | null; onClose: ()
   );
 }
 
-function OpRow({ o, moved }: { o: OpResult; moved: boolean }) {
+function OpRow({ o }: { o: OpResult }) {
+  const moved = !!o.quarantine;
   const { t, lang } = useT();
   const c = t.clean;
   const b = (n: number) => fmtBytes(n, lang);

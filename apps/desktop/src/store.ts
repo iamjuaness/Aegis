@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { detectLang, dict, Lang } from "./i18n";
 import { AppInfo, Channel, ipc, Metrics, onEvent, OpResult, PlanResult, ScanResult, UpdateInfo } from "./ipc";
 
-export type View = "dashboard" | "scan" | "recommendations" | "history" | "settings";
+export type View = "dashboard" | "scan" | "recommendations" | "tools" | "history" | "settings";
 
 // El canal por defecto sale de la version instalada (0.2.0-beta.1 -> beta).
 const channelOf = (v: string): Channel => (v.includes("alpha") ? "alpha" : v.includes("beta") ? "beta" : "stable");
@@ -25,7 +25,7 @@ type State = {
   cleanOps: OpResult[];
   cleanResult: PlanResult | null;
   cleanError: string;
-  /** True for a direct deletion, false for a quarantine. */
+  /** True when the plan has an operation that cannot be undone (deletion or tool command). */
   cleanDelete: boolean;
   clean: (plan: number, permanent: boolean) => Promise<void>;
   clearClean: () => void;

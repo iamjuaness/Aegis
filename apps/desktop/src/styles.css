@@ -8,7 +8,7 @@ nav button.active { background: #8883; font-weight: 600; }
 main { padding: 24px; overflow: auto; }
 .muted { opacity: 0.65; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
-.card { border: 1px solid #8884; border-radius: 8px; padding: 12px; }
+.card { border: 1px solid #8884; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
 progress { width: 100%; }
 button:disabled{opacity:.5}
 .warn { color: #d98a00; }

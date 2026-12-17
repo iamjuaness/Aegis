@@ -144,7 +144,7 @@ export function Recommendations() {
         <div className="actionbar">
           <span>{t.clean.selected(chosen.length, b(chosen.reduce((a, x) => a + x.reclaimable, 0)))}</span>
           <select value={method} onChange={(e) => setMethod(e.target.value as CleanMethod)}>
-            {(["quarantine", "delete"] as CleanMethod[]).map((m) => (
+            {(["quarantine", "delete"] as const).map((m) => (
               <option key={m} value={m}>
                 {t.clean.method[m]}
               </option>
