@@ -131,9 +131,15 @@ pub fn allocated_size(_path: &Path, md: &std::fs::Metadata) -> u64 {
 // tamano real de cluster del volumen. Mejorar con GetDiskFreeSpaceW si el analisis lo exige.
 #[cfg(windows)]
 pub fn allocated_size(path: &Path, md: &std::fs::Metadata) -> u64 {
-    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::{ffi::OsStrExt, fs::MetadataExt};
     use windows_sys::Win32::Storage::FileSystem::GetCompressedFileSizeW;
     const CLUSTER: u64 = 4096;
+    const COMPRESSED_OR_SPARSE: u32 = 0x800 | 0x200;
+    // Only compressed and sparse files have a different size on disk.
+    // This check prevents one system call for each file.
+    if md.file_attributes() & COMPRESSED_OR_SPARSE == 0 {
+        return md.len().div_ceil(CLUSTER) * CLUSTER;
+    }
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let mut high = 0u32;
     // SAFETY: `wide` termina en NUL y `high` es un u32 valido para escritura.
