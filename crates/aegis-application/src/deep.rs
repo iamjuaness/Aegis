@@ -419,7 +419,7 @@ pub fn detect(tree: &Tree, env: &Env, now: u64) -> Vec<Finding> {
     });
     let mut out = artifacts;
     let top = |mut v: Vec<(u64, u32, u32, u32)>| {
-        v.sort_by(|a, b| b.0.cmp(&a.0));
+        v.sort_by_key(|a| std::cmp::Reverse(a.0));
         v.truncate(MAX_ITEMS);
         v
     };
