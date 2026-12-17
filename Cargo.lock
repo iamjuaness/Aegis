@@ -22,10 +22,13 @@ name = "aegis-application"
 version = "0.1.0-alpha.6"
 dependencies = [
  "aegis-analyzer",
+ "aegis-cleaner",
  "aegis-core",
  "aegis-platform",
  "aegis-rules",
  "aegis-scanner",
+ "aegis-security",
+ "aegis-storage",
  "serde",
  "serde_json",
 ]
@@ -34,7 +37,9 @@ dependencies = [
 name = "aegis-cleaner"
 version = "0.1.0-alpha.6"
 dependencies = [
- "aegis-core",
+ "aegis-platform",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -52,6 +57,7 @@ version = "0.1.0-alpha.6"
 dependencies = [
  "aegis-analyzer",
  "aegis-application",
+ "aegis-cleaner",
  "aegis-core",
  "aegis-platform",
  "aegis-scanner",
@@ -113,6 +119,7 @@ name = "aegis-security"
 version = "0.1.0-alpha.6"
 dependencies = [
  "aegis-core",
+ "serde",
 ]
 
 [[package]]
@@ -121,6 +128,7 @@ version = "0.1.0-alpha.6"
 dependencies = [
  "aegis-core",
  "rusqlite",
+ "serde",
  "thiserror 2.0.21",
 ]
 
