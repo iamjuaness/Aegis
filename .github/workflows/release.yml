@@ -41,6 +41,8 @@ jobs:
           releaseDraft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           includeUpdaterJson: false
+          # Same lockfile, same dependency versions: the build can be repeated.
+          args: -- --locked
       - name: Portable (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
