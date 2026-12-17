@@ -3,7 +3,7 @@ import { useStore } from "../store";
 const gb = (n: number) => `${(n / 1024 ** 3).toFixed(1)} GB`;
 
 export function Dashboard() {
-  const info = useStore((s) => s.info);
+  const { info, scan, scanning } = useStore();
   return (
     <>
       <h2>Panel</h2>
@@ -19,6 +19,9 @@ export function Dashboard() {
               <div className="muted">
                 {gb(used)} usados de {gb(v.total_bytes)}
               </div>
+              <button disabled={scanning} onClick={() => scan(v.mount_point)}>
+                Analizar
+              </button>
             </div>
           );
         })}

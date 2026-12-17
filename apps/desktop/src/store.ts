@@ -1,7 +1,7 @@
 import { create } from "zustand";
-import { AppInfo, Channel, ipc, onEvent, UpdateInfo } from "./ipc";
+import { AppInfo, Channel, ipc, Metrics, onEvent, ScanResult, UpdateInfo } from "./ipc";
 
-export type View = "dashboard" | "settings";
+export type View = "dashboard" | "scan" | "settings";
 
 // El canal por defecto sale de la version instalada (0.2.0-beta.1 -> beta).
 const channelOf = (v: string): Channel => (v.includes("alpha") ? "alpha" : v.includes("beta") ? "beta" : "stable");
@@ -12,6 +12,11 @@ type State = {
   channel: Channel;
   update: UpdateInfo | null;
   status: string;
+  scanning: boolean;
+  scanRoot: string;
+  progress: Metrics | null;
+  result: { status: string; data: ScanResult } | null;
+  scan: (root: string) => Promise<void>;
   go: (v: View) => void;
   init: () => Promise<void>;
   setChannel: (c: Channel) => Promise<void>;
@@ -25,6 +30,18 @@ export const useStore = create<State>((set, get) => ({
   channel: "stable",
   update: null,
   status: "",
+  scanning: false,
+  scanRoot: "",
+  progress: null,
+  result: null,
+  scan: async (root) => {
+    set({ view: "scan", scanning: true, scanRoot: root, progress: null, result: null, status: "" });
+    try {
+      await ipc.startScan([root]);
+    } catch (e) {
+      set({ scanning: false, status: String(e) });
+    }
+  },
   go: (view) => set({ view }),
   init: async () => {
     const info = await ipc.appInfo();
@@ -34,6 +51,10 @@ export const useStore = create<State>((set, get) => ({
     await onEvent("aegis://setting-changed", ([k, v]) => {
       if (k === "update_channel") set({ channel: v as Channel, update: null });
     });
+    await onEvent("aegis://scan-progress", (progress) => set({ progress }));
+    await onEvent("aegis://scan-done", ([, status, data]) =>
+      set({ scanning: false, result: { status, data }, progress: data.metrics ?? get().progress }),
+    );
     await get().checkUpdate(); // busqueda automatica al abrir la app
   },
   setChannel: async (c) => {

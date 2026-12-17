@@ -1,8 +1,12 @@
 //! SQLite y persistencia. Una fila de SQLite nunca es una autorización válida.
+use aegis_core::JobStatus;
 use rusqlite::Connection;
 
 /// Migraciones en orden; `PRAGMA user_version` guarda cuántas se aplicaron.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_scan_summary.sql"),
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -32,6 +36,27 @@ impl Storage {
             tx.commit()?;
         }
         Ok(Self { conn })
+    }
+
+    pub fn start_scan(&self, root: &str) -> Result<i64, StorageError> {
+        self.conn.execute(
+            "INSERT INTO scan_jobs(root,status,started_at) VALUES(?1,?2,datetime('now'))",
+            [root, &format!("{:?}", JobStatus::Running)],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn finish_scan(
+        &self,
+        id: i64,
+        status: JobStatus,
+        summary: &str,
+    ) -> Result<(), StorageError> {
+        self.conn.execute(
+            "UPDATE scan_jobs SET status=?1, summary=?2, finished_at=datetime('now') WHERE id=?3",
+            rusqlite::params![format!("{status:?}"), summary, id],
+        )?;
+        Ok(())
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), StorageError> {
@@ -83,6 +108,22 @@ mod tests {
                 .unwrap();
             assert_eq!(n, 1, "falta {t}");
         }
+    }
+
+    #[test]
+    fn scan_job_lifecycle() {
+        let s = Storage::open_in_memory().unwrap();
+        let id = s.start_scan("/data").unwrap();
+        s.finish_scan(id, JobStatus::Completed, "{}").unwrap();
+        let (st, sum): (String, String) = s
+            .conn
+            .query_row(
+                "SELECT status, summary FROM scan_jobs WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((st.as_str(), sum.as_str()), ("Completed", "{}"));
     }
 
     #[test]

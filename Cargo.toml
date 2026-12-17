@@ -15,6 +15,7 @@ aegis-core = { path = "crates/aegis-core" }
 aegis-security = { path = "crates/aegis-security" }
 aegis-storage = { path = "crates/aegis-storage" }
 aegis-platform = { path = "crates/aegis-platform" }
+aegis-scanner = { path = "crates/aegis-scanner" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 [profile.release]
