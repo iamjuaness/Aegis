@@ -32,7 +32,7 @@ fn endpoint(channel: &str) -> Result<Url, String> {
         "beta" | "alpha" => {
             format!("https://github.com/{REPO}/releases/download/updates-{channel}/latest.json")
         }
-        _ => return Err(format!("canal desconocido: {channel}")),
+        _ => return Err(format!("unknown channel: {channel}")),
     };
     url.parse().map_err(|e| format!("{e}"))
 }
@@ -129,7 +129,7 @@ fn start_scan(
     {
         let mut a = active.0.lock().map_err(|e| e.to_string())?;
         if a.is_some() {
-            return Err("ya hay un analisis en curso".into());
+            return Err("a scan is already running".into());
         }
         *a = Some(cancel.clone());
     }
@@ -200,5 +200,5 @@ fn main() {
             cancel_scan
         ])
         .run(tauri::generate_context!())
-        .expect("error al iniciar Aegis");
+        .expect("Aegis could not start");
 }

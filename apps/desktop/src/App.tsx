@@ -1,29 +1,29 @@
 import { useEffect } from "react";
-import { useStore, View } from "./store";
+import { useStore, useT, View } from "./store";
 import { Dashboard } from "./views/Dashboard";
 import { Scan } from "./views/Scan";
 import { Settings } from "./views/Settings";
 import "./styles.css";
 
-const NAV: [View, string][] = [
-  ["dashboard", "Panel"],
-  ["scan", "Analisis"],
-  ["settings", "Configuracion"],
-];
+const NAV: View[] = ["dashboard", "scan", "settings"];
 
 export function App() {
   const { view, go, init, update } = useStore();
+  const { t, lang } = useT();
   useEffect(() => {
     init();
   }, [init]);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   return (
     <div className="shell">
       <nav>
         <h1>Aegis</h1>
-        {NAV.map(([v, label]) => (
+        {NAV.map((v) => (
           <button key={v} className={v === view ? "active" : ""} onClick={() => go(v)}>
-            {label}
+            {t.nav[v]}
             {v === "settings" && update ? " •" : ""}
           </button>
         ))}

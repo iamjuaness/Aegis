@@ -20,7 +20,7 @@ pub struct FileIdentity {
 
 #[derive(Debug, thiserror::Error)]
 pub enum AegisError {
-    #[error("operacion denegada: {0}")]
+    #[error("operation denied: {0}")]
     Denied(String),
     #[error("io: {0}")]
     Io(String),

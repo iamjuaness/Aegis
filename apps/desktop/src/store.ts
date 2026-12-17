@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { detectLang, dict, Lang } from "./i18n";
 import { AppInfo, Channel, ipc, Metrics, onEvent, ScanResult, UpdateInfo } from "./ipc";
 
 export type View = "dashboard" | "scan" | "settings";
@@ -8,6 +9,8 @@ const channelOf = (v: string): Channel => (v.includes("alpha") ? "alpha" : v.inc
 
 type State = {
   view: View;
+  lang: Lang;
+  setLang: (l: Lang) => Promise<void>;
   info: AppInfo | null;
   channel: Channel;
   update: UpdateInfo | null;
@@ -26,6 +29,8 @@ type State = {
 
 export const useStore = create<State>((set, get) => ({
   view: "dashboard",
+  lang: detectLang(),
+  setLang: (l) => ipc.setSetting("language", l),
   info: null,
   channel: "stable",
   update: null,
@@ -46,10 +51,12 @@ export const useStore = create<State>((set, get) => ({
   init: async () => {
     const info = await ipc.appInfo();
     const saved = (await ipc.getSetting("update_channel")) as Channel | null;
-    set({ info, channel: saved ?? channelOf(info.version) });
+    const lang = (await ipc.getSetting("language")) as Lang | null;
+    set({ info, channel: saved ?? channelOf(info.version), lang: lang ?? get().lang });
     // Cambios de ajustes hechos desde cualquier vista llegan por evento.
     await onEvent("aegis://setting-changed", ([k, v]) => {
       if (k === "update_channel") set({ channel: v as Channel, update: null });
+      if (k === "language") set({ lang: v as Lang });
     });
     await onEvent("aegis://scan-progress", (progress) => set({ progress }));
     await onEvent("aegis://scan-done", ([, status, data]) =>
@@ -65,15 +72,22 @@ export const useStore = create<State>((set, get) => ({
     try {
       set({ update: await ipc.checkUpdate(get().channel), status: "" });
     } catch (e) {
-      set({ status: `No se pudo buscar actualizaciones: ${e}` });
+      set({ status: dict[get().lang].status.checkFailed(String(e)) });
     }
   },
   install: async () => {
-    set({ status: "Descargando e instalando..." });
+    const t = dict[get().lang].status;
+    set({ status: t.installing });
     try {
       await ipc.installUpdate(get().channel); // reinicia la app al terminar
     } catch (e) {
-      set({ status: `Fallo la actualizacion: ${e}` });
+      set({ status: t.installFailed(String(e)) });
     }
   },
 }));
+
+// Text and formatters for the current language.
+export const useT = () => {
+  const lang = useStore((s) => s.lang);
+  return { t: dict[lang], lang };
+};
