@@ -93,7 +93,7 @@ pub fn hard_guard(target: &Path, home: &Path, keep: &[PathBuf]) -> Option<DenyRe
 }
 
 /// The path without the Windows verbatim prefix: `\\?\C:\x` becomes `C:\x`.
-fn plain(p: &Path) -> PathBuf {
+pub fn plain(p: &Path) -> PathBuf {
     let mut c = p.components();
     if let Some(Component::Prefix(px)) = c.next() {
         if let std::path::Prefix::VerbatimDisk(d) = px.kind() {

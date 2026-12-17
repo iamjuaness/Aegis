@@ -174,6 +174,8 @@ pub fn alerts(history: &[SnapshotRow], changes: &[Change], lim: &Limits) -> Vec<
 /// is a prefix of the root.
 pub fn volume_of(root: &std::path::Path) -> (u64, u64) {
     use aegis_platform::Platform;
+    // Scan roots are canonical: on Windows they carry the verbatim prefix, mount points do not.
+    let root = aegis_security::plain(root);
     aegis_platform::NativePlatform
         .volumes()
         .into_iter()
@@ -203,6 +205,14 @@ mod tests {
             volume_total: 1000,
             volume_free: free,
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn volume_of_accepts_the_verbatim_prefix() {
+        let c = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        assert!(c.to_string_lossy().starts_with(r"\\?\"));
+        assert!(volume_of(&c).0 > 0);
     }
 
     #[test]

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { fmtBytes, fmtNum } from "../i18n";
 import { Alert, Diff, ipc, Schedule, Snapshot } from "../ipc";
 import { useT } from "../store";
+import { plain } from "./Analyzer";
 
 const W = 560;
 const H = 140;
@@ -103,7 +104,7 @@ export function Insights() {
   const cfg = sched?.config;
   const setCfg = (p: Partial<NonNullable<typeof cfg>>) => sched && cfg && setSched({ ...sched, config: { ...cfg, ...p } });
   const alertText = (a: Alert) =>
-    a.kind === "growth" ? s.growth(a.path, b(a.delta), b(a.after)) : a.kind === "low_space" ? s.lowSpace(a.free_pct) : s.fillingUp(a.days);
+    a.kind === "growth" ? s.growth(plain(a.path), b(a.delta), b(a.after)) : a.kind === "low_space" ? s.lowSpace(a.free_pct) : s.fillingUp(a.days);
 
   return (
     <>
@@ -120,7 +121,9 @@ export function Insights() {
               {s.root}{" "}
               <select value={root} onChange={(e) => setRoot(e.target.value)}>
                 {roots.map((r) => (
-                  <option key={r}>{r}</option>
+                  <option key={r} value={r}>
+                    {plain(r)}
+                  </option>
                 ))}
               </select>
             </label>
@@ -238,8 +241,8 @@ export function Insights() {
                       </thead>
                       <tbody>
                         {diff.changes.map((c) => (
-                          <tr key={c.path} className="click" onClick={() => show(c.path)} title={c.path}>
-                            <td>{c.path}</td>
+                          <tr key={c.path} className="click" onClick={() => show(c.path)} title={plain(c.path)}>
+                            <td>{plain(c.path)}</td>
                             <td className="num">{b(c.before)}</td>
                             <td className="num">{b(c.after)}</td>
                             <td className="num" style={{ color: c.delta > 0 ? "#e15759" : "#59a14f" }}>
@@ -257,7 +260,7 @@ export function Insights() {
             )}
             {folder && (
               <>
-                <h4>{s.folderHistory(folder.path)}</h4>
+                <h4>{s.folderHistory(plain(folder.path))}</h4>
                 <Chart series={[{ color: "#e15759", pts: folder.pts }]} />
               </>
             )}
