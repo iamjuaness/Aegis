@@ -203,6 +203,7 @@ fn begin_scan(
                 save_snapshot(&app, id, &label, &roots[0], &tree);
             }
             *app.state::<Analysis>().0.write().unwrap() = Some(tree);
+            trim_memory();
         }
         if let Ok(db) = app.state::<Mutex<Storage>>().lock() {
             let _ = db.finish_scan(id, status, &payload.to_string());
@@ -215,6 +216,19 @@ fn begin_scan(
         }
     });
     Ok(id)
+}
+
+/// Gives the memory that Aegis freed back to Windows. A scan builds a big tree and a cleanup
+/// drops one: without this the task manager keeps showing the peak.
+fn trim_memory() {
+    #[cfg(windows)]
+    // SAFETY: both calls take the pseudo handle of this process and have no other input.
+    unsafe {
+        use windows_sys::Win32::System::{
+            ProcessStatus::EmptyWorkingSet, Threading::GetCurrentProcess,
+        };
+        EmptyWorkingSet(GetCurrentProcess());
+    }
 }
 
 #[tauri::command]
@@ -457,6 +471,7 @@ fn run_plan(app: &AppHandle, p: Plan, roots: Vec<PathBuf>) {
             .map_or(String::new(), |e| format!(", error: {e}"))
     ));
     let _ = app.emit("aegis://cleanup-done", &result);
+    trim_memory();
 }
 
 #[tauri::command]

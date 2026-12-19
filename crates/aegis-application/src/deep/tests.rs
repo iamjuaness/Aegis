@@ -239,7 +239,7 @@ fn quarantine_moves_the_item_itself_and_restore_brings_it_back() {
 }
 
 #[test]
-fn only_build_folders_allow_a_delete_for_good() {
+fn a_deep_item_can_be_deleted_for_good() {
     let h = home("d");
     let (r, report) = run_for(&h);
     let id = r.db.lock().unwrap().create_plan("delete").unwrap();
@@ -248,16 +248,11 @@ fn only_build_folders_allow_a_delete_for_good() {
         node(&report, "deep.download"),
     ];
     let p = plan(&r.cat, &r.ctx, &report, &nodes, CleanMethod::Delete, id);
-    let by = |rule: &str| p.ops.iter().find(|o| o.rule == rule).unwrap();
-    assert!(by("deep.artifact.node-modules").denied.is_none());
-    assert_eq!(
-        by("deep.download").denied,
-        Some(DenyReason::MethodNotAllowed)
-    );
+    assert!(p.ops.iter().all(|o| o.denied.is_none()));
     let res = execute(&r.cat, &r.ctx, &r.db, &p, |_| {});
     assert!(!h.home.join("web/node_modules").exists());
-    assert!(h.home.join("Downloads/old.iso").exists());
-    assert_eq!(res.status, "PartiallyCompleted");
+    assert!(!h.home.join("Downloads/old.iso").exists());
+    assert_eq!(res.status, "Completed");
 }
 
 #[test]

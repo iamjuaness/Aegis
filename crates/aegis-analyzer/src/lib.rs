@@ -205,6 +205,11 @@ impl TreeBuilder {
         for (nd, f) in nodes.iter_mut().zip(fill) {
             nd.kids_len = f;
         }
+        // The builders grow by doubling: give the spare room back, the tree stays for a long time.
+        let (mut nodes, mut names, mut kids) = (nodes, names, kids);
+        nodes.shrink_to_fit();
+        names.shrink_to_fit();
+        kids.shrink_to_fit();
         let mut t = Tree {
             nodes,
             names,

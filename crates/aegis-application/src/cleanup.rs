@@ -189,9 +189,7 @@ pub fn validate(
         if method == CleanMethod::Command {
             return denied(DenyReason::MethodNotAllowed);
         }
-        let delete = method == CleanMethod::Delete;
-        if let Err(r) = crate::deep::check(&ctx.env, target, rule, rule_version, delete, now_secs())
-        {
+        if let Err(r) = crate::deep::check(&ctx.env, target, rule, rule_version, now_secs()) {
             return denied(r);
         }
     } else {
