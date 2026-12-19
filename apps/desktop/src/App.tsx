@@ -4,13 +4,12 @@ import { Logo, NavIcon } from "./icons";
 import { Dashboard } from "./views/Dashboard";
 import { History } from "./views/History";
 import { Insights } from "./views/Insights";
-import { Recommendations } from "./views/Recommendations";
 import { Scan } from "./views/Scan";
 import { Settings } from "./views/Settings";
 import { Tools } from "./views/Tools";
 import "./styles.css";
 
-const NAV: View[] = ["dashboard", "scan", "recommendations", "tools", "insights", "history", "settings"];
+const NAV: View[] = ["dashboard", "scan", "tools", "insights", "history", "settings"];
 
 export function App() {
   const { view, go, init, update, info } = useStore();
@@ -44,8 +43,6 @@ export function App() {
           <Dashboard />
         ) : view === "scan" ? (
           <Scan />
-        ) : view === "recommendations" ? (
-          <Recommendations />
         ) : view === "tools" ? (
           <Tools />
         ) : view === "insights" ? (

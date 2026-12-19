@@ -8,7 +8,7 @@ export const applyTheme = (t: Theme) => {
   else document.documentElement.dataset.theme = t;
 };
 
-export type View = "dashboard" | "scan" | "recommendations" | "tools" | "insights" | "history" | "settings";
+export type View = "dashboard" | "scan" | "tools" | "insights" | "history" | "settings";
 
 // El canal por defecto sale de la version instalada (0.2.0-beta.1 -> beta).
 const channelOf = (v: string): Channel => (v.includes("alpha") ? "alpha" : v.includes("beta") ? "beta" : "stable");
@@ -38,6 +38,13 @@ type State = {
   clean: (plan: number, permanent: boolean) => Promise<void>;
   clearClean: () => void;
   go: (v: View) => void;
+  /** The map shows this node. The cleanup list sets it. */
+  locate: { id: number; n: number } | null;
+  locateNode: (id: number) => void;
+  /** Counts the cleanups that ended: the map reads the tree again. */
+  rev: number;
+  /** Reads the volumes again: the free space changes after a scan or a cleanup. */
+  refreshInfo: () => Promise<void>;
   init: () => Promise<void>;
   setChannel: (c: Channel) => Promise<void>;
   checkUpdate: () => Promise<void>;
@@ -81,6 +88,10 @@ export const useStore = create<State>((set, get) => ({
   },
   clearClean: () => set({ cleanOps: [], cleanResult: null, cleanError: "" }),
   go: (view) => set({ view }),
+  locate: null,
+  locateNode: (id) => set({ locate: { id, n: Date.now() } }),
+  rev: 0,
+  refreshInfo: async () => set({ info: await ipc.appInfo() }),
   init: async () => {
     const info = await ipc.appInfo();
     const saved = (await ipc.getSetting("update_channel")) as Channel | null;
@@ -99,10 +110,15 @@ export const useStore = create<State>((set, get) => ({
     });
     await onEvent("aegis://scan-progress", (progress) => set({ progress }));
     await onEvent("aegis://cleanup-operation", (op) => set({ cleanOps: [...get().cleanOps, op] }));
-    await onEvent("aegis://cleanup-done", (r) => set({ cleaning: false, cleanResult: r }));
-    await onEvent("aegis://scan-done", ([id, status, data]) =>
-      set({ scanning: false, result: { id, status, data }, progress: data.metrics ?? get().progress }),
-    );
+    await onEvent("aegis://cleanup-done", (r) => {
+      set({ cleaning: false, cleanResult: r, rev: get().rev + 1 });
+      get().refreshInfo();
+    });
+    await onEvent("aegis://scan-done", ([id, status, data]) => {
+      set({ scanning: false, result: { id, status, data }, progress: data.metrics ?? get().progress });
+      get().refreshInfo();
+    });
+    window.addEventListener("focus", () => get().refreshInfo());
     await get().checkUpdate(); // busqueda automatica al abrir la app
     setInterval(() => get().checkUpdate(), 4 * 3600 * 1000);
   },

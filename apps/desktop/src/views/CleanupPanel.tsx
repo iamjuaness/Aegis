@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { fmtBytes, fmtNum } from "../i18n";
-import { OpResult, Plan } from "../ipc";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { ipc, OpResult, Plan } from "../ipc";
 import { useStore, useT } from "../store";
 import { plain } from "./Analyzer";
 
@@ -38,6 +39,20 @@ export function CleanupPanel({ plan, onClose }: { plan: Plan | null; onClose: ()
         {!cleaning && (
           <p>
             <button onClick={close}>{c.done}</button>{" "}
+            {moved && ops.some((o) => o.quarantine) && (
+              <>
+                <button
+                  onClick={async () => {
+                    if (!(await ask(t.history.purgeAllAsk, { kind: "warning" }))) return;
+                    for (const o of ops) if (o.quarantine) await ipc.purge(o.id).catch(() => {});
+                    useStore.getState().refreshInfo();
+                    close();
+                  }}
+                >
+                  {c.purgeNow}
+                </button>{" "}
+              </>
+            )}
             <button
               onClick={() => {
                 close();

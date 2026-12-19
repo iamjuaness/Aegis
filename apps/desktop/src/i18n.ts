@@ -2,7 +2,7 @@
 export type Lang = "en" | "es";
 
 const en = {
-  nav: { dashboard: "Dashboard", scan: "Scan", recommendations: "Recommendations", tools: "Tools", insights: "Insights", history: "History", settings: "Settings" },
+  nav: { dashboard: "Dashboard", scan: "Disk", tools: "Tools", insights: "Insights", history: "History", settings: "Settings" },
   dashboard: {
     title: "Dashboard",
     hint: "Select a volume or a folder to scan.",
@@ -12,8 +12,10 @@ const en = {
     scan: "Scan",
   },
   scan: {
-    title: "Scan",
+    title: "Disk",
     pick: "Select folder...",
+    rescan: "Scan again",
+    cleanup: "Cleanup",
     cancel: "Cancel",
     counts: (files: string, dirs: string, skipped: string, errors: string) =>
       `${files} files · ${dirs} folders · ${skipped} skipped · ${errors} errors`,
@@ -86,6 +88,9 @@ const en = {
       protected: "Protected",
     },
     smallHint: (min: string) => `Cleanable, but smaller than ${min}.`,
+    reviewHint: "Aegis does not select these. Open the folder to check them by hand. A large old file also has a box: tick it to clean it.",
+    locate: "Show in map",
+    reveal: "Show in folder",
     none: "No items.",
     nothing: "No rule matches this scan. Unknown files are never cleanable.",
     safety: { Safe: "Safe", Conditional: "Conditional", Review: "Review", Protected: "Protected", Forbidden: "Forbidden" },
@@ -148,6 +153,7 @@ const en = {
     errors: "Items that stayed",
     done: "Done",
     toHistory: "Open history",
+    purgeNow: "Delete for good",
     deny: {
       protected: "Protected location",
       out_of_scope: "Outside the scanned folders or the user folder",
@@ -222,6 +228,8 @@ const en = {
     restore: "Restore",
     purge: "Delete",
     purgeAsk: "Delete this quarantine for good? You cannot restore it after this.",
+    purgeAll: "Delete all quarantines",
+    purgeAllAsk: "Delete every quarantine for good? You cannot restore them after this.",
     restored: (files: string) => `Restored ${files} files.`,
     restoredKept: (n: string) => `${n} items exist again at the location and stay in quarantine.`,
     purged: "Quarantine deleted.",
@@ -293,7 +301,7 @@ const en = {
 };
 
 const es: typeof en = {
-  nav: { dashboard: "Panel", scan: "Análisis", recommendations: "Recomendaciones", tools: "Herramientas", insights: "Tendencias", history: "Historial", settings: "Configuración" },
+  nav: { dashboard: "Panel", scan: "Disco", tools: "Herramientas", insights: "Tendencias", history: "Historial", settings: "Configuración" },
   dashboard: {
     title: "Panel",
     hint: "Elige un volumen o una carpeta para analizar.",
@@ -303,8 +311,10 @@ const es: typeof en = {
     scan: "Analizar",
   },
   scan: {
-    title: "Análisis",
+    title: "Disco",
     pick: "Elegir carpeta...",
+    rescan: "Analizar de nuevo",
+    cleanup: "Limpieza",
     cancel: "Cancelar",
     counts: (files, dirs, skipped, errors) =>
       `${files} archivos · ${dirs} carpetas · ${skipped} omitidos · ${errors} errores`,
@@ -377,6 +387,9 @@ const es: typeof en = {
       protected: "Protegido",
     },
     smallHint: (min) => `Limpiables, pero menores que ${min}.`,
+    reviewHint: "Aegis no los selecciona. Abre la carpeta para revisarlos a mano. Un archivo grande y antiguo tiene casilla: márcala para limpiarlo.",
+    locate: "Ver en el mapa",
+    reveal: "Abrir carpeta",
     none: "Sin elementos.",
     nothing: "Ninguna regla coincide con este análisis. Los archivos desconocidos nunca son limpiables.",
     safety: { Safe: "Seguro", Conditional: "Condicional", Review: "Revisión", Protected: "Protegido", Forbidden: "Prohibido" },
@@ -438,6 +451,7 @@ const es: typeof en = {
     errors: "Elementos que se quedaron",
     done: "Listo",
     toHistory: "Abrir historial",
+    purgeNow: "Eliminar definitivamente",
     deny: {
       protected: "Ubicación protegida",
       out_of_scope: "Fuera de las carpetas analizadas o de la carpeta del usuario",
@@ -512,6 +526,8 @@ const es: typeof en = {
     restore: "Restaurar",
     purge: "Eliminar",
     purgeAsk: "¿Eliminar esta cuarentena definitivamente? Después no se puede restaurar.",
+    purgeAll: "Eliminar todas las cuarentenas",
+    purgeAllAsk: "¿Eliminar todas las cuarentenas definitivamente? Después no se pueden restaurar.",
     restored: (files) => `Se restauraron ${files} archivos.`,
     restoredKept: (n) => `${n} elementos ya existen de nuevo en la ubicación y siguen en cuarentena.`,
     purged: "Cuarentena eliminada.",

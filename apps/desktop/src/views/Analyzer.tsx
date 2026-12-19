@@ -1,7 +1,7 @@
 import { ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fmtBytes, fmtNum } from "../i18n";
 import { CATEGORIES, Category, Details, ipc, Metric, Page, Row, SortKey, Stats, TreemapNode } from "../ipc";
-import { useT } from "../store";
+import { useStore, useT } from "../store";
 import { Rect, squarify } from "../treemap";
 
 type Tab = "treemap" | "files" | "types";
@@ -28,7 +28,7 @@ const useFmt = (metric: Metric) => {
 };
 
 /** Storage analyzer for the last scan. Every view asks the backend for one level or one page. */
-export function Analyzer({ root, partial }: { root: Row; partial: boolean }) {
+export function Analyzer({ root, partial, cleanup }: { root: Row; partial: boolean; cleanup?: ReactElement }) {
   const { t } = useT();
   const a = t.analyzer;
   const [node, setNode] = useState(root.id);
@@ -45,6 +45,18 @@ export function Analyzer({ root, partial }: { root: Row; partial: boolean }) {
   useEffect(() => {
     ipc.details(node).then((d) => setCrumbs(d.ancestors));
   }, [node]);
+  // The cleanup list asks the map to show an item: open its folder and select it.
+  const locate = useStore((s) => s.locate);
+  const rev = useStore((s) => s.rev);
+  useEffect(() => {
+    if (!locate) return;
+    ipc.details(locate.id).then((d) => {
+      const up = d.ancestors[d.ancestors.length - 2];
+      setNode(up ? up[0] : locate.id);
+      setSelected(locate.id);
+      setTab("treemap");
+    });
+  }, [locate]);
   const showExt = (ext: string) => {
     setExts(ext);
     setTab("files");
@@ -79,19 +91,22 @@ export function Analyzer({ root, partial }: { root: Row; partial: boolean }) {
           ))}
         </select>
       </div>
-      <div className="panes">
+      <div className={`panes ${cleanup ? "with-side" : ""}`} key={rev}>
         <aside className="tree">
           <h4>{a.folders}</h4>
           <Folder row={root} current={node} path={crumbs.map((c) => c[0])} go={go} />
         </aside>
         <section className="center">
+          <div className="stage">
           {tab === "treemap" && <Treemap node={node} metric={metric} go={go} select={setSelected} />}
           {tab === "files" && (
             <Files node={node} metric={metric} exts={exts} setExts={setExts} go={go} select={setSelected} selected={selected} />
           )}
           {tab === "types" && <Types node={node} metric={metric} showExt={showExt} />}
+          </div>
+          <StatusBar id={selected ?? node} rootSize={root.allocated} go={go} />
         </section>
-        <DetailsPanel id={selected ?? node} rootSize={root.allocated} go={go} />
+        {cleanup && <aside className="side">{cleanup}</aside>}
       </div>
     </div>
   );
@@ -400,44 +415,26 @@ function Types({ node, metric, showExt }: { node: number; metric: Metric; showEx
   );
 }
 
-function DetailsPanel({ id, rootSize, go }: { id: number; rootSize: number; go: (id: number) => void }) {
+/** One line under the map: what is selected, how big, and where it is. */
+function StatusBar({ id, rootSize, go }: { id: number; rootSize: number; go: (id: number) => void }) {
   const { t, lang } = useT();
   const a = t.analyzer;
   const [d, setD] = useState<Details | null>(null);
   useEffect(() => {
     ipc.details(id).then(setD, () => setD(null));
   }, [id]);
-  if (!d) return <aside className="details" />;
+  if (!d) return <div className="statusbar" />;
   const r = d.row;
-  const date = (s: number | null) => (s === null ? "-" : new Date(s * 1000).toLocaleString(lang));
   const pct = rootSize ? ((r.allocated / rootSize) * 100).toLocaleString(lang, { maximumFractionDigits: 1 }) + " %" : "-";
   return (
-    <aside className="details">
-      <h4>{a.details}</h4>
-      <p className="name">{plain(r.name)}</p>
-      <dl>
-        <dt>{a.type}</dt>
-        <dd>{a.kind[r.kind]}{r.ext ? ` · .${r.ext}` : ""}</dd>
-        <dt>{a.path}</dt>
-        <dd className="path">{plain(d.path)}</dd>
-        <dt>{a.onDisk}</dt>
-        <dd>{fmtBytes(r.allocated, lang)} · {a.share(pct)}</dd>
-        <dt>{a.logical}</dt>
-        <dd>{fmtBytes(r.logical, lang)}</dd>
-        {r.kind === "Dir" && (
-          <>
-            <dt>{a.count}</dt>
-            <dd>{a.contains(fmtNum(r.files, lang), fmtNum(r.dirs, lang))}</dd>
-          </>
-        )}
-        <dt>{a.modified}</dt>
-        <dd>{date(d.modified)}</dd>
-        <dt>{a.created}</dt>
-        <dd>{date(d.created)}</dd>
-        <dt>{a.readonly}</dt>
-        <dd>{d.readonly === null ? "-" : d.readonly ? a.yes : a.no}</dd>
-      </dl>
+    <div className="statusbar">
+      <strong className="path" title={plain(d.path)}>
+        {plain(d.path)}
+      </strong>
+      <span>{fmtBytes(r.allocated, lang)}</span>
+      <span className="muted">{a.share(pct)}</span>
       {r.kind === "Dir" && <button onClick={() => go(r.id)}>{a.open}</button>}
-    </aside>
+      <button onClick={() => ipc.reveal(d.path).catch(() => {})}>{t.recs.reveal}</button>
+    </div>
   );
 }

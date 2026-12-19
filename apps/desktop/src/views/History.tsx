@@ -33,6 +33,7 @@ export function History() {
     }
     setBusy(null);
     load();
+    useStore.getState().refreshInfo();
   };
   const restore = (id: number) =>
     act(id, async () => {
@@ -47,10 +48,27 @@ export function History() {
     });
   };
 
+  const live = rows.filter((r) => r.quarantine && !r.restored_at && !r.purged_at);
+  const purgeAll = async () => {
+    if (!(await ask(h.purgeAllAsk, { kind: "warning" }))) return;
+    act(-1, async () => {
+      for (const r of live) await ipc.purge(r.id);
+      return h.purged;
+    });
+  };
+
   return (
     <>
       <h2>{h.title}</h2>
       <p className="muted">{h.hint}</p>
+      {live.length > 0 && (
+        <p>
+          <strong>{b(live.reduce((a, r) => a + r.bytes, 0))}</strong> · {n(live.length)}{" "}
+          <button disabled={busy !== null} onClick={purgeAll}>
+            {h.purgeAll}
+          </button>
+        </p>
+      )}
       {msg && <p>{msg}</p>}
       {rows.length === 0 ? (
         <div className="empty">{h.empty}</div>
