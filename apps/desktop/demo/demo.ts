@@ -18,8 +18,7 @@ const done = { id: 1, status: "Completed", data: { metrics: metrics(7900, 300437
 const set = useStore.setState;
 
 if (step === "scanning") set({ view: "scan", scanning: true, scanRoot: "C:\\", progress: metrics(4300, 1_920_000), result: null });
-if (step === "scanned") set({ view: "scan", scanning: false, scanRoot: "C:\\", progress: metrics(7900, 3004370), result: done });
-if (["recs", "plan", "done"].includes(step)) set({ view: "recommendations", result: done });
+if (step === "scanned" || ["recs", "plan", "done"].includes(step)) set({ view: "scan", scanning: false, scanRoot: "C:\\", progress: metrics(7900, 3004370), result: done });
 if (step === "tools") set({ view: "tools" });
 if (step === "insights") set({ view: "insights" });
 if (step === "plan" || step === "done") {

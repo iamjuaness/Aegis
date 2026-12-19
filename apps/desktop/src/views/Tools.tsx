@@ -2,7 +2,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useState } from "react";
 import { fmtBytes, fmtNum } from "../i18n";
 import { Duplicates, ipc, SystemStatus, ToolsStatus } from "../ipc";
-import { useT } from "../store";
+import { useStore, useT } from "../store";
 import { plain } from "./Analyzer";
 
 const MB = 1024 * 1024;
@@ -33,6 +33,7 @@ export function Tools() {
     }
     setBusy("");
     load();
+    useStore.getState().refreshInfo();
   };
   const trash = status?.trash;
   const docker = status?.docker;
@@ -129,6 +130,7 @@ function SystemCard({ disabled }: { disabled: boolean }) {
     }
     setBusy("");
     load();
+    useStore.getState().refreshInfo();
   };
 
   return (

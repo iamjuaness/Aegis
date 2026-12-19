@@ -470,15 +470,13 @@ fn names(dir: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Checks on disk that `target` still fits its deep rule. `delete` is true for a deletion for
-/// good: only build folders allow it. The caller has done the common checks (inside the home
+/// Checks on disk that `target` still fits its deep rule. The caller has done the common checks (inside the home
 /// folder, no link, same identity).
 pub fn check(
     env: &Env,
     target: &Path,
     rule: &str,
     version: u32,
-    delete: bool,
     now: u64,
 ) -> Result<(), DenyReason> {
     use DenyReason::*;
@@ -502,18 +500,12 @@ pub fn check(
     };
     match rule {
         DOWNLOAD => {
-            if delete {
-                return Err(MethodNotAllowed);
-            }
             if !env.same(parent, &home.join("Downloads")) {
                 return Err(RuleChanged);
             }
             idle(DOWNLOAD_IDLE_DAYS)
         }
         OLD_FILE => {
-            if delete {
-                return Err(MethodNotAllowed);
-            }
             let plain = aegis_security::plain(target);
             let rel = plain
                 .strip_prefix(aegis_security::plain(home))

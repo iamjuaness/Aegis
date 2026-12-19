@@ -21,7 +21,7 @@ const cleanable = (x: Finding) => x.safety === "Safe" || x.safety === "Condition
 const selectable = (x: Finding) => cleanable(x) || (x.safety === "Review" && x.rule.startsWith("deep."));
 
 /** Explainable recommendations for the last scan, and the start of a cleanup plan. */
-export function Recommendations() {
+export function Recommendations({ embedded = false }: { embedded?: boolean }) {
   const { t, lang } = useT();
   const r = t.recs;
   const { result, scanning, go, cleaning, cleanResult, cleanError } = useStore();
@@ -62,16 +62,17 @@ export function Recommendations() {
   }, [load, result, scanning]);
 
   const b = (n: number) => fmtBytes(n, lang);
-  if (scanning) return <h2>{r.title}</h2>;
+  const head = embedded ? null : <h2>{r.title}</h2>;
+  if (scanning) return head;
   if (error)
     return (
       <>
-        <h2>{r.title}</h2>
+        {head}
         <p>{r.noScan}</p>
         <button onClick={() => go("dashboard")}>{r.toDashboard}</button>
       </>
     );
-  if (!report) return <h2>{r.title}</h2>;
+  if (!report) return head;
 
   if (plan || cleaning || cleanResult || cleanError)
     return (
@@ -104,13 +105,13 @@ export function Recommendations() {
   const sections: [keyof typeof r.sections, Finding[], string?][] = [
     ["recommended", f.filter((x) => x.recommended)],
     ["small", f.filter((x) => cleanable(x) && !x.recommended), r.smallHint(b(MIN_USEFUL))],
-    ["review", f.filter((x) => x.safety === "Review")],
+    ["review", f.filter((x) => x.safety === "Review"), r.reviewHint],
     ["protected", f.filter((x) => x.safety === "Protected" || x.safety === "Forbidden")],
   ];
 
   return (
     <div className="recs">
-      <h2>{r.title}</h2>
+      {head}
       <p className="muted">
         {r.readOnly} {r.catalog(report.catalog_version)} ·{" "}
         <button disabled={busy} onClick={load}>
@@ -191,6 +192,10 @@ function Item({ f, checked, onToggle }: { f: Finding; checked?: boolean; onToggl
           <li key={i}>{evidenceText(e, t.recs.ev, b)}</li>
         ))}
       </ul>
+      <p>
+        <button onClick={() => useStore.getState().locateNode(f.node)}>{r.locate}</button>{" "}
+        <button onClick={() => ipc.reveal(f.path).catch(() => {})}>{r.reveal}</button>
+      </p>
       <dl className="meta">
         <dt>{r.rule}</dt>
         <dd>
