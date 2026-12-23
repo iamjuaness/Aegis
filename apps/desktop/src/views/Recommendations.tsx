@@ -1,28 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
-import { fmtBytes, fmtNum } from "../i18n";
-import { CleanMethod, Evidence, Finding, ipc, Plan, Report, Safety } from "../ipc";
+import { CleanMethod, Evidence, Finding, ipc, Plan, Profile, Report } from "../ipc";
 import { useStore, useT } from "../store";
-import { plain } from "./Analyzer";
+import { Badge, Empty, Head, plain, SAFETY_TONE, Stat, useFormat } from "../ui";
 import { CleanupPanel } from "./CleanupPanel";
 
-// Same limit as MIN_USEFUL_BYTES in aegis-application.
-const MIN_USEFUL = 50 * 1024 * 1024;
-
-const SAFETY_COLOR: Record<Safety, string> = {
-  Safe: "#59a14f",
-  Conditional: "#edc948",
-  Review: "#f28e2b",
-  Protected: "#4e79a7",
-  Forbidden: "#e15759",
-};
+const PROFILES: Profile[] = ["careful", "balanced", "advanced"];
 
 const cleanable = (x: Finding) => x.safety === "Safe" || x.safety === "Conditional";
-// Deep findings (old files) need a review, but the user can still select them.
-const selectable = (x: Finding) => cleanable(x) || (x.safety === "Review" && x.rule.startsWith("deep."));
+// Aegis never selects a Review item, but the user can.
+const selectable = (x: Finding) => cleanable(x) || x.safety === "Review";
 
 /** Explainable recommendations for the last scan, and the start of a cleanup plan. */
-export function Recommendations({ embedded = false }: { embedded?: boolean }) {
+export function Recommendations() {
   const { t, lang } = useT();
+  const { b, n } = useFormat();
   const r = t.recs;
   const { result, scanning, go, cleaning, cleanResult, cleanError } = useStore();
   const [report, setReport] = useState<Report | null>(null);
@@ -33,6 +24,9 @@ export function Recommendations({ embedded = false }: { embedded?: boolean }) {
   const [planError, setPlanError] = useState("");
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const [bySize, setBySize] = useState(true);
+  const [byProject, setByProject] = useState(false);
 
   const load = useCallback(() => {
     setBusy(true);
@@ -61,18 +55,27 @@ export function Recommendations({ embedded = false }: { embedded?: boolean }) {
     return () => window.removeEventListener("focus", load);
   }, [load, result, scanning]);
 
-  const b = (n: number) => fmtBytes(n, lang);
-  const head = embedded ? null : <h2>{r.title}</h2>;
-  if (scanning) return head;
+  const head = <Head title={r.title} hint={r.hint} />;
+  if (scanning) return <>{head}<Empty title={t.scan.running} /></>;
   if (error)
     return (
       <>
         {head}
-        <p>{r.noScan}</p>
-        <button onClick={() => go("dashboard")}>{r.toDashboard}</button>
+        <Empty title={r.noScan}>
+          <p>{r.noScanHint}</p>
+          <button className="primary" onClick={() => go("scan")}>
+            {r.toDashboard}
+          </button>
+        </Empty>
       </>
     );
-  if (!report) return head;
+  if (!report)
+    return (
+      <>
+        {head}
+        <div className="skeleton" role="status" aria-label={r.loading} />
+      </>
+    );
 
   if (plan || cleaning || cleanResult || cleanError)
     return (
@@ -94,6 +97,12 @@ export function Recommendations({ embedded = false }: { embedded?: boolean }) {
       else n.add(node);
       return n;
     });
+  const setProfile = async (p: Profile) => {
+    await ipc.setSetting("clean_profile", p);
+    // The new profile makes its own selection.
+    setSel(null);
+    load();
+  };
   const review = async () => {
     setPlanError("");
     try {
@@ -102,90 +111,194 @@ export function Recommendations({ embedded = false }: { embedded?: boolean }) {
       setPlanError(String(e));
     }
   };
-  const sections: [keyof typeof r.sections, Finding[], string?][] = [
-    ["recommended", f.filter((x) => x.recommended)],
-    ["small", f.filter((x) => cleanable(x) && !x.recommended), r.smallHint(b(MIN_USEFUL))],
-    ["review", f.filter((x) => x.safety === "Review"), r.reviewHint],
-    ["protected", f.filter((x) => x.safety === "Protected" || x.safety === "Forbidden")],
+  const text = search.trim().toLowerCase();
+  const list = f
+    .filter((x) => !text || `${x.name[lang]} ${plain(x.path)}`.toLowerCase().includes(text))
+    .sort((x, y) => (bySize ? Math.max(y.reclaimable, y.allocated) - Math.max(x.reclaimable, x.allocated) : x.name[lang].localeCompare(y.name[lang], lang)));
+  const sections: [keyof typeof r.sections, Finding[], string][] = [
+    ["recommended", list.filter((x) => x.recommended), r.recommendedHint],
+    ["small", list.filter((x) => cleanable(x) && !x.recommended), r.smallHint],
+    ["review", list.filter((x) => x.safety === "Review"), r.reviewHint],
+    ["protected", list.filter((x) => x.safety === "Protected" || x.safety === "Forbidden"), r.protectedHint],
   ];
+  const byPath = new Map<string, Finding[]>();
+  for (const x of list) if (x.project) byPath.set(x.project, [...(byPath.get(x.project) ?? []), x]);
+  const projects = [...byPath];
+  const sum = (items: Finding[]) => items.reduce((a, x) => a + x.reclaimable, 0);
+  projects.sort(([p, x], [q, y]) => (bySize ? sum(y) - sum(x) : p.localeCompare(q, lang)));
+  const setAll = (items: Finding[], on: boolean) =>
+    setSel((s) => {
+      const x = new Set(s);
+      items.forEach((i) => (on ? x.add(i.node) : x.delete(i.node)));
+      return x;
+    });
 
   return (
-    <div className="recs">
-      {head}
-      <p className="muted">
-        {r.readOnly} {r.catalog(report.catalog_version)} ·{" "}
+    <>
+      <Head title={r.title} hint={r.hint}>
         <button disabled={busy} onClick={load}>
           {r.refresh}
         </button>
-      </p>
-      <div className="grid totals">
+      </Head>
+      <div className="stats">
         {(Object.keys(r.totals) as (keyof typeof r.totals)[]).map((k) => (
-          <div className="card" key={k}>
-            <div className="muted">{r.totals[k]}</div>
-            <strong>{b(report.totals[k])}</strong>
-          </div>
+          <Stat key={k} label={r.totals[k]} value={b(report.totals[k])} tone={k === "recommended" ? "accent" : undefined} />
         ))}
       </div>
-      {f.length === 0 && <p>{r.nothing}</p>}
-      {f.length > 0 &&
-        sections.map(([key, items, hint]) => (
-          <section key={key}>
-            <h3>
-              {r.sections[key]} <span className="muted">({fmtNum(items.length, lang)})</span>
-            </h3>
-            {hint && <p className="muted">{hint}</p>}
-            {items.length === 0 ? (
-              <p className="muted">{r.none}</p>
-            ) : (
-              items.map((x) => (
-                <Item key={x.node} f={x} checked={selectable(x) ? !!sel?.has(x.node) : undefined} onToggle={() => toggle(x.node)} />
-              ))
-            )}
-          </section>
-        ))}
+      {f.length === 0 ? (
+        <Empty title={r.nothing} />
+      ) : (
+        <>
+          <div className="card profile">
+            <strong>{r.profile}</strong>
+            <div className="tabs" role="group" aria-label={r.profile}>
+              {PROFILES.map((p) => (
+                <button key={p} className={p === report.profile ? "active" : ""} aria-pressed={p === report.profile} disabled={busy} onClick={() => setProfile(p)}>
+                  {r.profiles[p]}
+                </button>
+              ))}
+            </div>
+            <span>{r.profileHint[report.profile]}</span>
+            <small className="muted">{r.profileSafe}</small>
+          </div>
+          <div className="filters">
+            <input type="search" placeholder={r.search} aria-label={r.search} value={search} onChange={(e) => setSearch(e.target.value)} />
+            <select value={bySize ? "size" : "name"} aria-label={r.sort} onChange={(e) => setBySize(e.target.value === "size")}>
+              <option value="size">{r.sortSize}</option>
+              <option value="name">{r.sortName}</option>
+            </select>
+            <select value={byProject ? "project" : "risk"} aria-label={r.groupLabel} onChange={(e) => setByProject(e.target.value === "project")}>
+              <option value="risk">{r.groups.risk}</option>
+              <option value="project">{r.groups.project}</option>
+            </select>
+            <button onClick={() => setSel(new Set(chosen.length ? [] : f.filter((x) => x.recommended).map((x) => x.node)))}>
+              {chosen.length ? r.selectNone : r.selectRecommended}
+            </button>
+          </div>
+          {byProject && <p className="muted">{projects.length ? r.projectsHint : r.noProjects}</p>}
+          {byProject &&
+            projects.map(([path, items]) => (
+              <Project key={path} path={path} items={items} sel={sel} setAll={setAll} only={() => setSel(new Set(items.map((x) => x.node)))} toggle={toggle} />
+            ))}
+          {sections.map(([key, items, hint]) => {
+            if (!items.length || byProject) return null;
+            const can = items.filter(selectable);
+            return (
+              <section key={key} className="group">
+                <h3>
+                  {can.length > 0 && <CheckAll items={can} sel={sel} setAll={setAll} label={r.selectGroup(r.sections[key])} />}
+                  {r.sections[key]}{" "}
+                  <span className="muted">
+                    {n(items.length)} · {b(items.reduce((a, x) => a + (can.length ? x.reclaimable : x.allocated), 0))}
+                  </span>
+                </h3>
+                <p className="muted">{hint}</p>
+                {items.map((x) => (
+                  <Item key={x.node} f={x} checked={selectable(x) ? !!sel?.has(x.node) : undefined} onToggle={() => toggle(x.node)} />
+                ))}
+              </section>
+            );
+          })}
+        </>
+      )}
       {chosen.length > 0 && (
         <div className="actionbar">
-          <span>{t.clean.selected(chosen.length, b(chosen.reduce((a, x) => a + x.reclaimable, 0)))}</span>
-          <select value={method} onChange={(e) => setMethod(e.target.value as CleanMethod)}>
+          <strong>{t.clean.selected(chosen.length, b(chosen.reduce((a, x) => a + x.reclaimable, 0)))}</strong>
+          <select value={method} aria-label={r.methodLabel} onChange={(e) => setMethod(e.target.value as CleanMethod)}>
             {(["quarantine", "delete"] as const).map((m) => (
               <option key={m} value={m}>
                 {t.clean.method[m]}
               </option>
             ))}
           </select>
-          <button className="primary" onClick={review}>{t.clean.review}</button>
+          <button className="primary" onClick={review}>
+            {t.clean.review}
+          </button>
           {planError && <span className="warn">{planError}</span>}
         </div>
       )}
-      <h3>{r.apps}</h3>
-      <div className="apps">
-        {report.apps.map((a) => (
-          <span key={a.id} className="chip" title={a.found ? plain(a.found) : undefined}>
-            {a.name}: {a.running ? r.running : a.installed ? r.installed : r.notInstalled}
-          </span>
-        ))}
-      </div>
-    </div>
+      <details>
+        <summary>
+          {r.apps} <span className="muted">{r.catalog(report.catalog_version)}</span>
+        </summary>
+        <div className="apps">
+          {report.apps.map((a) => (
+            <span key={a.id} className="chip" title={a.found ? plain(a.found) : undefined}>
+              {a.name}: {a.running ? r.running : a.installed ? r.installed : r.notInstalled}
+            </span>
+          ))}
+        </div>
+      </details>
+    </>
+  );
+}
+
+/** One box for many items. It shows a line when only some of them are selected. */
+function CheckAll({ items, sel, setAll, label }: { items: Finding[]; sel: Set<number> | null; setAll: (i: Finding[], on: boolean) => void; label: string }) {
+  const on = items.filter((x) => sel?.has(x.node)).length;
+  return (
+    <input
+      type="checkbox"
+      checked={on === items.length}
+      ref={(el) => {
+        if (el) el.indeterminate = on > 0 && on < items.length;
+      }}
+      onChange={() => setAll(items, on < items.length)}
+      aria-label={label}
+    />
+  );
+}
+
+/** A project with its build and dependency folders. */
+function Project(p: { path: string; items: Finding[]; sel: Set<number> | null; setAll: (i: Finding[], on: boolean) => void; only: () => void; toggle: (node: number) => void }) {
+  const { t } = useT();
+  const { b } = useFormat();
+  const r = t.recs;
+  const path = plain(p.path);
+  const name = path.split(/[\\/]/).pop() ?? path;
+  const days = p.items.flatMap((x) => x.evidence.flatMap((e) => (e.kind === "idle" ? [e.days] : [])));
+  return (
+    <details className="finding">
+      <summary>
+        <CheckAll items={p.items} sel={p.sel} setAll={p.setAll} label={r.selectGroup(name)} />
+        <span className="path" title={path}>
+          <strong>{name}</strong> <span className="muted">{path}</span>
+        </span>
+        <span className="muted">
+          {r.projectItems(p.items.length)}
+          {days.length > 0 && ` · ${r.changed(Math.min(...days))}`}
+        </span>
+        <span className="size">{b(p.items.reduce((a, x) => a + x.reclaimable, 0))}</span>
+      </summary>
+      <p>
+        <button onClick={p.only}>{r.onlyProject}</button>
+      </p>
+      {p.items.map((x) => (
+        <Item key={x.node} f={x} checked={!!p.sel?.has(x.node)} onToggle={() => p.toggle(x.node)} />
+      ))}
+    </details>
   );
 }
 
 function Item({ f, checked, onToggle }: { f: Finding; checked?: boolean; onToggle: () => void }) {
   const { t, lang } = useT();
+  const { b, n } = useFormat();
   const r = t.recs;
-  const b = (n: number) => fmtBytes(n, lang);
   const protectedItem = f.safety === "Protected" || f.safety === "Forbidden";
   return (
     <details className="finding">
       <summary>
         {checked !== undefined && <input type="checkbox" checked={checked} onChange={onToggle} aria-label={f.name[lang]} />}
-        <span className="badge" style={{ background: SAFETY_COLOR[f.safety] }}>
+        <Badge tone={SAFETY_TONE[f.safety]} title={r.safetyHint[f.safety]}>
           {r.safety[f.safety]}
+        </Badge>
+        <span className="path">
+          <strong>{f.name[lang]}</strong> <span className="muted">{plain(f.path)}</span>
         </span>
-        <strong>{f.name[lang]}</strong>
         <span className="size">{b(protectedItem ? f.allocated : f.reclaimable)}</span>
-        <span className="muted path">{plain(f.path)}</span>
       </summary>
       <p>{f.reason[lang]}</p>
+      <p className="muted">{r.safetyHint[f.safety]}</p>
       <h4>{r.evidence}</h4>
       <ul>
         {f.evidence.map((e, i) => (
@@ -209,7 +322,7 @@ function Item({ f, checked, onToggle }: { f: Finding; checked?: boolean; onToggl
         <dd>{r.method[f.method]}</dd>
         <dt>{r.onDisk}</dt>
         <dd>
-          {b(f.allocated)} · {fmtNum(f.files, lang)} {r.filesLabel.toLowerCase()}
+          {b(f.allocated)} · {n(f.files)} {r.filesLabel.toLowerCase()}
         </dd>
         {!protectedItem && (
           <>
@@ -222,7 +335,7 @@ function Item({ f, checked, onToggle }: { f: Finding; checked?: boolean; onToggl
   );
 }
 
-function evidenceText(e: Evidence, ev: ReturnType<typeof useT>["t"]["recs"]["ev"], b: (n: number) => string) {
+function evidenceText(e: Evidence, ev: ReturnType<typeof useT>["t"]["recs"]["ev"], b: (x: number) => string) {
   switch (e.kind) {
     case "location":
       return ev.location(e.pattern);
@@ -236,6 +349,8 @@ function evidenceText(e: Evidence, ev: ReturnType<typeof useT>["t"]["recs"]["ev"
       return ev.hardLinks(b(e.bytes));
     case "idle":
       return ev.idle(e.days);
+    case "no_program":
+      return ev.noProgram(e.folder, e.programs);
     case "project":
       return ev.project(e.marker);
   }

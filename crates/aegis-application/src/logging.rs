@@ -36,14 +36,13 @@ fn log(level: &str, msg: &str) {
         .append(true)
         .open(p)
     {
-        let _ = writeln!(f, "{} {level} {}", utc(now()), msg.replace('\n', " | "));
+        let _ = writeln!(
+            f,
+            "{} {level} {}",
+            utc(crate::now()),
+            msg.replace('\n', " | ")
+        );
     }
-}
-
-fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
 }
 
 /// `2026-12-17T15:04:05Z` from Unix seconds (civil-from-days, proleptic Gregorian).

@@ -44,6 +44,73 @@ pub enum JobStatus {
     Cancelled,
 }
 
+/// State of a cleanup plan in the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlanStatus {
+    Previewed,
+    Confirmed,
+    Executing,
+    Completed,
+    /// Some items stayed. It is never shown as a full success.
+    PartiallyCompleted,
+    Failed,
+    Interrupted,
+}
+
+/// State of one cleanup operation in the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OpStatus {
+    Executing,
+    Completed,
+    PartiallyCompleted,
+    Failed,
+    /// A check denied it. Nothing changed.
+    Rejected,
+    Interrupted,
+    Restored,
+}
+
+/// Work on a quarantine that did not end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    Restoring,
+    Purging,
+}
+
+/// Text of a state in the database. A reader of the database knows only these values.
+macro_rules! stored_as_text {
+    ($($t:ident { $($v:ident = $s:literal),* })*) => {$(
+        impl $t {
+            pub fn as_str(self) -> &'static str {
+                match self { $($t::$v => $s),* }
+            }
+        }
+        impl std::str::FromStr for $t {
+            type Err = AegisError;
+            fn from_str(s: &str) -> Result<Self, AegisError> {
+                match s {
+                    $($s => Ok($t::$v),)*
+                    _ => Err(AegisError::Denied(format!("unknown state: {s}"))),
+                }
+            }
+        }
+    )*};
+}
+stored_as_text! {
+    PlanStatus {
+        Previewed = "Previewed", Confirmed = "Confirmed", Executing = "Executing",
+        Completed = "Completed", PartiallyCompleted = "PartiallyCompleted", Failed = "Failed",
+        Interrupted = "Interrupted"
+    }
+    OpStatus {
+        Executing = "Executing", Completed = "Completed",
+        PartiallyCompleted = "PartiallyCompleted", Failed = "Failed", Rejected = "Rejected",
+        Interrupted = "Interrupted", Restored = "Restored"
+    }
+    Phase { Restoring = "restoring", Purging = "purging" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

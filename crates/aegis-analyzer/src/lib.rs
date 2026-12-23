@@ -5,6 +5,8 @@ use aegis_scanner::{Entry, EntryKind};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf};
 
+mod refresh;
+
 const NONE: u32 = u32::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -62,63 +64,186 @@ pub enum SortKey {
     Logical,
     Allocated,
     Count,
+    Modified,
 }
 
-#[derive(Clone)]
+/// One entry. A disk has millions of them, so this struct holds only what a file needs.
+/// The values of a folder are in `DirInfo`.
+#[derive(Clone, Copy)]
 struct Node {
-    name_at: u32,
-    name_len: u32,
-    parent: u32,
-    /// 0 = no extension; else index + 1 into `exts`.
-    ext: u32,
-    kids_at: u32,
-    kids_len: u32,
-    files: u32,
-    dirs: u32,
     logical: u64,
     allocated: u64,
+    name_at: u32,
+    parent: u32,
+    /// File: 0 = no extension; else index + 1 into `exts`. Folder: index into `dirs`.
+    ext: u32,
+    /// Last write time, seconds since the Unix epoch. 0 when unknown.
+    modified: u32,
+    name_len: u16,
     kind: EntryKind,
-    /// False for an id that the scan never delivered (gap).
+    /// False for an id that the scan never delivered (gap), and for an entry that is gone.
     present: bool,
     /// File with more than one hard link.
     shared: bool,
-    /// Last write time, seconds since the Unix epoch. 0 when unknown.
-    modified: u32,
 }
 
 impl Node {
     const EMPTY: Node = Node {
-        name_at: 0,
-        name_len: 0,
-        parent: NONE,
-        ext: 0,
-        kids_at: 0,
-        kids_len: 0,
-        files: 0,
-        dirs: 0,
         logical: 0,
         allocated: 0,
-        kind: EntryKind::Dir,
+        name_at: 0,
+        parent: NONE,
+        ext: 0,
+        modified: 0,
+        name_len: 0,
+        kind: EntryKind::Link,
         present: false,
         shared: false,
-        modified: 0,
     };
 }
 
+#[derive(Clone, Copy, Default)]
+struct DirInfo {
+    kids_at: u32,
+    kids_len: u32,
+    files: u32,
+    dirs: u32,
+}
+
+const CHUNK_BITS: usize = 16;
+
+/// A list of nodes in blocks. A `Vec` copies all its items when it grows, and for that moment
+/// it needs more than twice the memory. This list never copies.
+#[derive(Default)]
+struct Nodes {
+    chunks: Vec<Vec<Node>>,
+}
+
+impl Nodes {
+    fn len(&self) -> usize {
+        self.chunks
+            .last()
+            .map_or(0, |c| ((self.chunks.len() - 1) << CHUNK_BITS) + c.len())
+    }
+    fn push(&mut self, n: Node) {
+        if self
+            .chunks
+            .last()
+            .is_none_or(|c| c.len() == 1 << CHUNK_BITS)
+        {
+            self.chunks.push(Vec::with_capacity(1 << CHUNK_BITS));
+        }
+        self.chunks.last_mut().unwrap().push(n);
+    }
+    fn get(&self, i: usize) -> Option<&Node> {
+        self.chunks
+            .get(i >> CHUNK_BITS)?
+            .get(i & ((1 << CHUNK_BITS) - 1))
+    }
+    fn iter(&self) -> impl Iterator<Item = &Node> {
+        self.chunks.iter().flatten()
+    }
+}
+impl std::ops::Index<usize> for Nodes {
+    type Output = Node;
+    fn index(&self, i: usize) -> &Node {
+        &self.chunks[i >> CHUNK_BITS][i & ((1 << CHUNK_BITS) - 1)]
+    }
+}
+impl std::ops::IndexMut<usize> for Nodes {
+    fn index_mut(&mut self, i: usize) -> &mut Node {
+        &mut self.chunks[i >> CHUNK_BITS][i & ((1 << CHUNK_BITS) - 1)]
+    }
+}
+
+const TEXT_BITS: usize = 20;
+
+/// The names, in blocks of 1 MiB. A name is always in one block.
+#[derive(Default)]
+struct Names {
+    chunks: Vec<String>,
+}
+
+impl Names {
+    fn push(&mut self, name: &str) -> (u32, u16) {
+        // A name of NTFS has at most 765 bytes in UTF-8. Only a root can be longer.
+        let mut end = name.len().min(u16::MAX as usize);
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        let name = &name[..end];
+        if self
+            .chunks
+            .last()
+            .is_none_or(|c| c.len() + name.len() > 1 << TEXT_BITS)
+        {
+            self.chunks.push(String::with_capacity(1 << TEXT_BITS));
+        }
+        let c = self.chunks.len() - 1;
+        let at = self.chunks[c].len();
+        self.chunks[c].push_str(name);
+        // `at` can be the size of the block only for an empty name: any position is good then.
+        let at = if name.is_empty() { 0 } else { at };
+        ((c << TEXT_BITS | at) as u32, name.len() as u16)
+    }
+    fn get(&self, at: u32, len: u16) -> &str {
+        let (c, o) = (
+            at as usize >> TEXT_BITS,
+            at as usize & ((1 << TEXT_BITS) - 1),
+        );
+        &self.chunks[c][o..o + len as usize]
+    }
+}
+
+/// Takes the entries of a scan in any order. `finish` makes the totals and the child lists.
 #[derive(Default)]
 pub struct TreeBuilder {
-    nodes: Vec<Node>,
-    names: String,
-    exts: Vec<String>,
-    ext_ids: HashMap<String, u32>,
+    tree: Tree,
 }
 
 impl TreeBuilder {
     pub fn push(&mut self, e: &Entry) {
-        let i = e.id as usize;
-        if self.nodes.len() <= i {
-            self.nodes.resize(i + 1, Node::EMPTY);
+        self.tree.put(e);
+    }
+
+    pub fn finish(self) -> Tree {
+        let mut t = self.tree;
+        for (i, nd) in t.nodes.iter().enumerate() {
+            if nd.present && nd.parent == NONE {
+                t.roots.push(i as u32);
+            }
         }
+        t.link(0);
+        t
+    }
+}
+
+/// A change of the totals of a folder.
+#[derive(Clone, Copy, Default)]
+struct Delta {
+    files: i64,
+    dirs: i64,
+    logical: i64,
+    allocated: i64,
+}
+
+#[derive(Default)]
+pub struct Tree {
+    nodes: Nodes,
+    names: Names,
+    exts: Vec<String>,
+    ext_ids: HashMap<String, u32>,
+    dirs: Vec<DirInfo>,
+    kids: Vec<u32>,
+    roots: Vec<u32>,
+    /// Hard link checks: node -> (files, allocated, bytes that a cleanup does not free). A
+    /// check is good only while the first two values are the same.
+    checked: HashMap<u32, (u32, u64, u64)>,
+}
+
+impl Tree {
+    /// Stores one entry at its id. Its parent does not know it yet: see `link`.
+    fn put(&mut self, e: &Entry) {
         // Roots keep their full path as name; other entries keep only the last component.
         let name = match (e.parent, e.path.file_name()) {
             (Some(_), Some(n)) => n.to_string_lossy(),
@@ -133,113 +258,89 @@ impl TreeBuilder {
                     next
                 })
             }
+            (EntryKind::Dir, _) => {
+                self.dirs.push(DirInfo::default());
+                self.dirs.len() as u32 - 1
+            }
             _ => 0,
         };
-        self.nodes[i] = Node {
-            name_at: self.names.len() as u32,
-            name_len: name.len() as u32,
-            parent: e.parent.unwrap_or(NONE),
-            ext,
-            files: (e.kind == EntryKind::File) as u32,
-            dirs: 0,
+        let (name_at, name_len) = self.names.push(&name);
+        while self.nodes.len() <= e.id as usize {
+            self.nodes.push(Node::EMPTY);
+        }
+        self.nodes[e.id as usize] = Node {
             logical: e.logical_size,
             allocated: e.allocated_size,
+            name_at,
+            parent: e.parent.unwrap_or(NONE),
+            ext,
+            modified: e.modified,
+            name_len,
             kind: e.kind,
             present: true,
             shared: e.shared,
-            modified: e.modified,
-            ..Node::EMPTY
         };
-        self.names.push_str(&name);
     }
 
-    pub fn finish(self) -> Tree {
-        let TreeBuilder {
-            mut nodes,
-            names,
-            exts,
-            ..
-        } = self;
-        let n = nodes.len();
+    /// Connects the entries from id `first` to their parents: adds the totals and makes the
+    /// child lists. The parents of these entries must have no children yet. The totals of a
+    /// parent below `first` change, but the totals above that parent do not.
+    fn link(&mut self, first: usize) {
+        let n = self.nodes.len();
+        let mut touched: Vec<u32> = Vec::new();
         // A parent always has a lower id, so one pass from the end sums each subtree.
-        for i in (0..n).rev() {
-            let c = nodes[i].clone();
-            let p = c.parent;
-            if !c.present || p == NONE || !nodes[p as usize].present {
+        for i in (first..n).rev() {
+            let c = self.nodes[i];
+            if !c.present || c.parent == NONE {
                 continue;
             }
-            let pn = &mut nodes[p as usize];
+            let p = self.nodes[c.parent as usize];
+            if !p.present || p.kind != EntryKind::Dir {
+                continue;
+            }
+            let (files, dirs) = (self.files(&c), self.dir(&c).map_or(0, |d| d.dirs));
+            let pn = &mut self.nodes[c.parent as usize];
             pn.logical += c.logical;
             pn.allocated += c.allocated;
-            pn.files += c.files;
-            pn.dirs += c.dirs + (c.kind == EntryKind::Dir) as u32;
-        }
-        // Children as one flat array (CSR): fewer allocations than one Vec per node.
-        let mut roots = Vec::new();
-        for (i, nd) in nodes.iter_mut().enumerate() {
-            if nd.present && nd.parent == NONE {
-                roots.push(i as u32);
+            let d = &mut self.dirs[p.ext as usize];
+            d.files += files;
+            d.dirs += dirs + (c.kind == EntryKind::Dir) as u32;
+            d.kids_len += 1;
+            if d.kids_len == 1 {
+                touched.push(p.ext);
             }
         }
-        let mut counts = vec![0u32; n];
-        for nd in &nodes {
-            if nd.present && nd.parent != NONE {
-                counts[nd.parent as usize] += 1;
+        // Children as one flat array: fewer allocations than one Vec per folder.
+        let mut at = self.kids.len();
+        for &t in &touched {
+            let d = &mut self.dirs[t as usize];
+            d.kids_at = at as u32;
+            at += d.kids_len as usize;
+            d.kids_len = 0;
+        }
+        self.kids.reserve_exact(at - self.kids.len());
+        self.kids.resize(at, 0);
+        for i in first..n {
+            let c = self.nodes[i];
+            if !c.present || c.parent == NONE {
+                continue;
+            }
+            let p = self.nodes[c.parent as usize];
+            if p.present && p.kind == EntryKind::Dir {
+                let d = &mut self.dirs[p.ext as usize];
+                self.kids[(d.kids_at + d.kids_len) as usize] = i as u32;
+                d.kids_len += 1;
             }
         }
-        let mut at = 0u32;
-        for (nd, c) in nodes.iter_mut().zip(&counts) {
-            nd.kids_at = at;
-            at += c;
-        }
-        let mut kids = vec![0u32; at as usize];
-        let mut fill = vec![0u32; n];
-        for i in 0..n {
-            let p = nodes[i].parent;
-            if nodes[i].present && p != NONE && nodes[p as usize].present {
-                let pn = &nodes[p as usize];
-                kids[(pn.kids_at + fill[p as usize]) as usize] = i as u32;
-                fill[p as usize] += 1;
-            }
-        }
-        for (nd, f) in nodes.iter_mut().zip(fill) {
-            nd.kids_len = f;
-        }
-        // The builders grow by doubling: give the spare room back, the tree stays for a long time.
-        let (mut nodes, mut names, mut kids) = (nodes, names, kids);
-        nodes.shrink_to_fit();
-        names.shrink_to_fit();
-        kids.shrink_to_fit();
-        let mut t = Tree {
-            nodes,
-            names,
-            exts,
-            kids,
-            roots,
-        };
         // Default order: biggest first.
-        for i in 0..n {
-            let (a, l) = (t.nodes[i].kids_at as usize, t.nodes[i].kids_len as usize);
-            let mut slice = t.kids[a..a + l].to_vec();
-            slice.sort_by(|x, y| {
-                t.nodes[*y as usize]
-                    .allocated
-                    .cmp(&t.nodes[*x as usize].allocated)
-            });
-            t.kids[a..a + l].copy_from_slice(&slice);
+        for t in touched {
+            let d = self.dirs[t as usize];
+            let nodes = &self.nodes;
+            self.kids[d.kids_at as usize..(d.kids_at + d.kids_len) as usize]
+                .sort_by_key(|&k| std::cmp::Reverse(nodes[k as usize].allocated));
         }
-        t
     }
 }
-
-pub struct Tree {
-    nodes: Vec<Node>,
-    names: String,
-    exts: Vec<String>,
-    kids: Vec<u32>,
-    roots: Vec<u32>,
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct Row {
     pub id: u32,
@@ -251,6 +352,8 @@ pub struct Row {
     pub files: u32,
     pub dirs: u32,
     pub has_children: bool,
+    /// Last write time in seconds since the Unix epoch. 0 when unknown.
+    pub modified: u32,
     /// Path relative to the query node. Only in flat (search/filter) results.
     pub rel: Option<String>,
 }
@@ -274,6 +377,12 @@ pub struct Query {
     pub category: Option<Category>,
     #[serde(default)]
     pub min_size: u64,
+    /// Only files with a last write in this range, in seconds since the Unix epoch. 0 = no
+    /// limit. A file with an unknown time is then not in the result.
+    #[serde(default)]
+    pub modified_from: u32,
+    #[serde(default)]
+    pub modified_to: u32,
     /// Children only: return directories and skip files (for the folder tree).
     #[serde(default)]
     pub dirs_only: bool,
@@ -327,6 +436,18 @@ impl Tree {
     pub fn is_empty(&self) -> bool {
         self.roots.is_empty()
     }
+    /// The values of a folder. None for a file or a link.
+    fn dir(&self, n: &Node) -> Option<&DirInfo> {
+        (n.kind == EntryKind::Dir)
+            .then(|| self.dirs.get(n.ext as usize))
+            .flatten()
+    }
+    fn files(&self, n: &Node) -> u32 {
+        match n.kind {
+            EntryKind::File => 1,
+            _ => self.dir(n).map_or(0, |d| d.files),
+        }
+    }
     pub fn roots(&self) -> &[u32] {
         &self.roots
     }
@@ -335,19 +456,21 @@ impl Tree {
         self.nodes.get(id as usize).filter(|n| n.present)
     }
     fn name(&self, n: &Node) -> &str {
-        &self.names[n.name_at as usize..(n.name_at + n.name_len) as usize]
+        self.names.get(n.name_at, n.name_len)
     }
     fn ext(&self, n: &Node) -> Option<&str> {
-        (n.ext > 0).then(|| self.exts[n.ext as usize - 1].as_str())
+        (n.kind == EntryKind::File && n.ext > 0).then(|| self.exts[n.ext as usize - 1].as_str())
     }
     fn kids(&self, n: &Node) -> &[u32] {
-        &self.kids[n.kids_at as usize..(n.kids_at + n.kids_len) as usize]
+        self.dir(n).map_or(&[], |d| {
+            &self.kids[d.kids_at as usize..(d.kids_at + d.kids_len) as usize]
+        })
     }
-    fn value(n: &Node, m: Metric) -> u64 {
+    fn value(&self, n: &Node, m: Metric) -> u64 {
         match m {
             Metric::Logical => n.logical,
             Metric::Allocated => n.allocated,
-            Metric::Count => n.files as u64,
+            Metric::Count => self.files(n) as u64,
         }
     }
 
@@ -383,9 +506,10 @@ impl Tree {
             ext: self.ext(n).map(str::to_string),
             logical: n.logical,
             allocated: n.allocated,
-            files: n.files,
-            dirs: n.dirs,
-            has_children: n.kids_len > 0,
+            files: self.files(n),
+            dirs: self.dir(n).map_or(0, |d| d.dirs),
+            has_children: !self.kids(n).is_empty(),
+            modified: n.modified,
             rel,
         }
     }
@@ -401,7 +525,7 @@ impl Tree {
 
     /// Kind, allocated bytes and file count of the entry, without a copy of its name.
     pub fn brief(&self, id: u32) -> Option<(EntryKind, u64, u32)> {
-        self.get(id).map(|n| (n.kind, n.allocated, n.files))
+        self.get(id).map(|n| (n.kind, n.allocated, self.files(n)))
     }
 
     /// Children of `id` with their names.
@@ -443,7 +567,13 @@ impl Tree {
     pub fn query(&self, q: &Query) -> Option<Page> {
         let base = self.get(q.node)?;
         let search = q.search.trim().to_lowercase();
-        let filter_files = !q.exts.is_empty() || q.category.is_some() || q.min_size > 0;
+        let dated = q.modified_from > 0 || q.modified_to > 0;
+        let until = if q.modified_to > 0 {
+            q.modified_to
+        } else {
+            u32::MAX
+        };
+        let filter_files = !q.exts.is_empty() || q.category.is_some() || q.min_size > 0 || dated;
         let flat = filter_files || !search.is_empty();
         let mut ids: Vec<u32> = if flat {
             self.descendants(q.node)
@@ -452,6 +582,10 @@ impl Tree {
                     let n = &self.nodes[i as usize];
                     if filter_files {
                         if n.kind != EntryKind::File || n.allocated.max(n.logical) < q.min_size {
+                            return false;
+                        }
+                        let when = n.modified;
+                        if dated && (when == 0 || when < q.modified_from || when > until) {
                             return false;
                         }
                         let ext = self.ext(n).unwrap_or("");
@@ -481,7 +615,8 @@ impl Tree {
             SortKey::Ext => ids.sort_by_key(|&i| self.ext(&ns[i as usize]).unwrap_or("")),
             SortKey::Logical => ids.sort_by_key(|&i| std::cmp::Reverse(ns[i as usize].logical)),
             SortKey::Allocated => ids.sort_by_key(|&i| std::cmp::Reverse(ns[i as usize].allocated)),
-            SortKey::Count => ids.sort_by_key(|&i| std::cmp::Reverse(ns[i as usize].files)),
+            SortKey::Modified => ids.sort_by_key(|&i| std::cmp::Reverse(ns[i as usize].modified)),
+            SortKey::Count => ids.sort_by_key(|&i| std::cmp::Reverse(self.files(&ns[i as usize]))),
         }
         // After the sort, text keys are A-Z and sizes are biggest first. `asc` asks for ascending.
         let text = matches!(sort, SortKey::Name | SortKey::Ext);
@@ -512,13 +647,13 @@ impl Tree {
                 .kids(n)
                 .iter()
                 .copied()
-                .filter(|&k| Self::value(&self.nodes[k as usize], m) > 0)
+                .filter(|&k| self.value(&self.nodes[k as usize], m) > 0)
                 .collect();
-            kids.sort_by_key(|&k| std::cmp::Reverse(Self::value(&self.nodes[k as usize], m)));
+            kids.sort_by_key(|&k| std::cmp::Reverse(self.value(&self.nodes[k as usize], m)));
             let rest: u64 = kids
                 .iter()
                 .skip(max)
-                .map(|&k| Self::value(&self.nodes[k as usize], m))
+                .map(|&k| self.value(&self.nodes[k as usize], m))
                 .sum();
             for &k in kids.iter().take(max) {
                 children.push(self.tm(k, &self.nodes[k as usize], depth - 1, max, m));
@@ -539,7 +674,7 @@ impl Tree {
             name: self.name(n).to_string(),
             kind: n.kind,
             category: (n.kind == EntryKind::File).then(|| category_of(self.ext(n).unwrap_or(""))),
-            value: Self::value(n, m),
+            value: self.value(n, m),
             children,
         }
     }
@@ -568,23 +703,51 @@ impl Tree {
     // shortcut: the items that stayed (files in use) are not listed as children again; scan
     // again to see them.
     pub fn mark_cleaned(&mut self, id: u32, files: u32, logical: u64, allocated: u64) {
-        let Some(n) = self.get(id) else { return };
-        let (df, dl, da, dd) = (
-            n.files.saturating_sub(files),
-            n.logical.saturating_sub(logical),
-            n.allocated.saturating_sub(allocated),
-            n.dirs,
+        let Some(n) = self.get(id).copied() else {
+            return;
+        };
+        let was = (self.files(&n), self.dir(&n).map_or(0, |d| d.dirs));
+        for k in self.descendants(id) {
+            self.nodes[k as usize].present = false;
+        }
+        match n.kind {
+            EntryKind::Dir => {
+                self.dirs[n.ext as usize] = DirInfo {
+                    files,
+                    ..DirInfo::default()
+                }
+            }
+            // A single file that is gone.
+            _ if files == 0 => self.nodes[id as usize].kind = EntryKind::Link,
+            _ => {}
+        }
+        let nd = &mut self.nodes[id as usize];
+        (nd.logical, nd.allocated) = (logical, allocated);
+        self.bump(
+            n.parent,
+            Delta {
+                files: files as i64 - was.0 as i64,
+                dirs: -(was.1 as i64),
+                logical: logical as i64 - n.logical as i64,
+                allocated: allocated as i64 - n.allocated as i64,
+            },
         );
-        let n = &mut self.nodes[id as usize];
-        (n.files, n.logical, n.allocated, n.dirs, n.kids_len) = (files, logical, allocated, 0, 0);
-        let mut cur = n.parent;
+    }
+
+    /// Adds a difference to the totals of `id` and of all the folders above it.
+    fn bump(&mut self, id: u32, d: Delta) {
+        let mut cur = id;
         while cur != NONE {
             let a = &mut self.nodes[cur as usize];
-            a.files = a.files.saturating_sub(df);
-            a.logical = a.logical.saturating_sub(dl);
-            a.allocated = a.allocated.saturating_sub(da);
-            a.dirs = a.dirs.saturating_sub(dd);
+            a.logical = a.logical.saturating_add_signed(d.logical);
+            a.allocated = a.allocated.saturating_add_signed(d.allocated);
+            let (kind, ext) = (a.kind, a.ext);
             cur = a.parent;
+            if kind == EntryKind::Dir {
+                let i = &mut self.dirs[ext as usize];
+                i.files = i.files.saturating_add_signed(d.files as i32);
+                i.dirs = i.dirs.saturating_add_signed(d.dirs as i32);
+            }
         }
     }
 
@@ -606,10 +769,47 @@ impl Tree {
         out
     }
 
+    fn checked_links(&self, id: u32) -> Option<u64> {
+        let n = self.get(id)?;
+        let &(files, allocated, bytes) = self.checked.get(&id)?;
+        (files == self.files(n) && allocated == n.allocated).then_some(bytes)
+    }
+
+    /// The files below `id` (or `id` itself), with their size on disk, when nobody checked
+    /// their hard links yet.
+    pub fn unchecked_files(&self, id: u32) -> Option<Vec<(PathBuf, u64)>> {
+        self.get(id)?;
+        if self.checked_links(id).is_some() {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut stack = vec![(id, self.path(id)?)];
+        while let Some((i, p)) = stack.pop() {
+            let n = &self.nodes[i as usize];
+            if n.kind == EntryKind::File {
+                out.push((p, n.allocated));
+                continue;
+            }
+            stack.extend(self.children(i).map(|(k, name)| (k, p.join(name))));
+        }
+        Some(out)
+    }
+
+    /// Keeps the result of a hard link check of `id`: the bytes that a cleanup does not free.
+    pub fn set_checked(&mut self, id: u32, bytes: u64) {
+        if let Some(n) = self.get(id) {
+            let v = (self.files(n), n.allocated, bytes.min(n.allocated));
+            self.checked.insert(id, v);
+        }
+    }
+
     /// Disk bytes below `id` (or of `id` itself) that belong to files with other hard links.
     /// Deleting them does not free that space.
     pub fn shared_allocated(&self, id: u32) -> u64 {
         let Some(n) = self.get(id) else { return 0 };
+        if let Some(b) = self.checked_links(id) {
+            return b;
+        }
         let own = if n.shared { n.allocated } else { 0 };
         own + self
             .descendants(id)

@@ -1,35 +1,10 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { fmtBytes, fmtNum } from "../i18n";
-import { Alert, Diff, ipc, Schedule, Snapshot } from "../ipc";
+import { Alert, Change, Diff, ipc, Schedule, Snapshot } from "../ipc";
 import { useT } from "../store";
-import { plain } from "./Analyzer";
-
-const W = 560;
-const H = 140;
-
-/** Lines over time. Each series is a list of [seconds, bytes]. */
-function Chart({ series }: { series: { color: string; pts: [number, number][] }[] }) {
-  const all = series.flatMap((s) => s.pts);
-  if (all.length === 0) return null;
-  const t0 = Math.min(...all.map((p) => p[0]));
-  const t1 = Math.max(...all.map((p) => p[0]));
-  const max = Math.max(...all.map((p) => p[1]), 1);
-  const x = (t: number) => 8 + (t1 === t0 ? (W - 16) / 2 : ((t - t0) / (t1 - t0)) * (W - 16));
-  const y = (v: number) => H - 8 - (v / max) * (H - 16);
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", maxWidth: W, border: "1px solid #8884", borderRadius: 8 }}>
-      {series.map((s, i) => (
-        <g key={i} stroke={s.color} fill={s.color}>
-          <polyline fill="none" strokeWidth={2} points={s.pts.map((p) => `${x(p[0])},${y(p[1])}`).join(" ")} />
-          {s.pts.map((p, j) => (
-            <circle key={j} cx={x(p[0])} cy={y(p[1])} r={3} />
-          ))}
-        </g>
-      ))}
-    </svg>
-  );
-}
+import { LineChart } from "../chart";
+import { Head, plain } from "../ui";
 
 /** Stage 6: history of scans, comparison, trends, alerts and the scheduled cleanup. */
 export function Insights() {
@@ -43,6 +18,7 @@ export function Insights() {
   const [from, setFrom] = useState(0);
   const [to, setTo] = useState(0);
   const [diff, setDiff] = useState<Diff | null>(null);
+  const [period, setPeriod] = useState(30);
   const [folder, setFolder] = useState<{ path: string; pts: [number, number][] } | null>(null);
   const [sched, setSched] = useState<Schedule | null>(null);
   const [growth, setGrowth] = useState("1024");
@@ -63,22 +39,28 @@ export function Insights() {
   const roots = useMemo(() => [...new Set(all.map((x) => x.root))], [all]);
   const snaps = useMemo(() => all.filter((x) => x.root === root), [all, root]);
   useEffect(() => {
-    setDiff(null);
-    setFolder(null);
     setTo(snaps[0]?.id ?? 0);
-    setFrom(snaps[1]?.id ?? 0);
     if (root) ipc.alerts(root).then(setAlerts, (e) => setMsg(String(e)));
   }, [root, snaps]);
 
+  // The period starts at the scan nearest to its first day.
+  useEffect(() => {
+    if (snaps.length < 2) return setFrom(0);
+    const start = period ? snaps[0].taken_at - period * 86400 : 0;
+    setFrom(snaps.slice(1).reduce((x, y) => (Math.abs(y.taken_at - start) < Math.abs(x.taken_at - start) ? y : x)).id);
+  }, [snaps, period]);
+  // Only the newest request may update the list.
+  useEffect(() => {
+    let live = true;
+    setDiff(null);
+    setFolder(null);
+    if (from && to && from !== to) ipc.compare(from, to).then((d) => live && setDiff(d), (e) => live && setMsg(String(e)));
+    return () => {
+      live = false;
+    };
+  }, [from, to]);
+
   const oldest = useMemo(() => [...snaps].reverse(), [snaps]);
-  const run = async () => {
-    setMsg("");
-    try {
-      setDiff(await ipc.compare(from, to));
-    } catch (e) {
-      setMsg(String(e));
-    }
-  };
   const show = (path: string) => ipc.dirHistory(root, path).then((pts) => setFolder({ path, pts }));
   const del = async (id: number) => {
     if (await ask(s.delAsk, { kind: "warning" })) {
@@ -108,8 +90,7 @@ export function Insights() {
 
   return (
     <>
-      <h2>{s.title}</h2>
-      <p className="muted">{s.hint}</p>
+      <Head title={s.title} hint={s.hint} />
       {msg && <p>{msg}</p>}
 
       {all.length === 0 ? (
@@ -155,18 +136,58 @@ export function Insights() {
           </div>
 
           <div className="card">
+            <h3>{s.grew}</h3>
+            {snaps.length < 2 ? (
+              <p className="muted">{s.needTwo}</p>
+            ) : (
+              <>
+                <p className="toolbar">
+                  <label>
+                    {s.period}{" "}
+                    <select value={period} onChange={(e) => setPeriod(Number(e.target.value))}>
+                      {[7, 30, 90, 0].map((p) => (
+                        <option key={p} value={p}>
+                          {s.periods[p]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {(["from", "to"] as const).map((k) => (
+                    <label key={k}>
+                      {s[k]}{" "}
+                      <select value={k === "from" ? from : to} onChange={(e) => (k === "from" ? setFrom : setTo)(Number(e.target.value))}>
+                        {snaps.map((x) => (
+                          <option key={x.id} value={x.id}>
+                            {day(x.taken_at)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                  {from === to && <span className="muted">{s.pickTwo}</span>}
+                </p>
+                {diff && <Changes changes={diff.changes} show={show} open={folder?.path} />}
+              </>
+            )}
+            {folder && (
+              <>
+                <h4>{s.folderHistory(plain(folder.path))}</h4>
+                <LineChart label={s.folderHistory(plain(folder.path))} series={[{ name: s.size, color: "var(--c-images)", pts: folder.pts }]} />
+              </>
+            )}
+          </div>
+
+          <div className="card">
             <h3>{s.trend}</h3>
-            <Chart
+            <LineChart
+              label={s.trend}
               series={[
-                { color: "#4e79a7", pts: oldest.map((x) => [x.taken_at, x.bytes]) },
+                { name: s.legendScan, color: "var(--c-images)", pts: oldest.map((x) => [x.taken_at, x.bytes]) },
                 ...(oldest.some((x) => x.volume_total > 0)
-                  ? [{ color: "#f28e2b", pts: oldest.map((x): [number, number] => [x.taken_at, x.volume_total - x.volume_free]) }]
+                  ? [{ name: s.legendVolume, color: "var(--c-executables)", pts: oldest.map((x): [number, number] => [x.taken_at, x.volume_total - x.volume_free]) }]
                   : []),
               ]}
             />
-            <p className="muted">
-              <span className="swatch" style={{ background: "#4e79a7" }} /> {s.legendScan} · <span className="swatch" style={{ background: "#f28e2b" }} /> {s.legendVolume}
-            </p>
           </div>
 
           <div className="card">
@@ -199,71 +220,6 @@ export function Insights() {
                 </tbody>
               </table>
             </div>
-            <p className="toolbar">
-              {(["from", "to"] as const).map((k) => (
-                <label key={k}>
-                  {s[k]}{" "}
-                  <select value={k === "from" ? from : to} onChange={(e) => (k === "from" ? setFrom : setTo)(Number(e.target.value))}>
-                    {snaps.map((x) => (
-                      <option key={x.id} value={x.id}>
-                        {day(x.taken_at)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
-              <button onClick={run} disabled={!from || !to || from === to}>
-                {s.compare}
-              </button>
-              {from === to && <span className="muted">{s.pickTwo}</span>}
-            </p>
-            {diff && (
-              <>
-                <h4>{s.changes}</h4>
-                {diff.changes.length === 0 ? (
-                  <p>{s.noChanges}</p>
-                ) : (
-                  <div className="table-wrap" style={{ maxHeight: 260 }}>
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>{s.folder}</th>
-                          <th className="num" style={{ width: 100 }}>
-                            {s.before}
-                          </th>
-                          <th className="num" style={{ width: 100 }}>
-                            {s.after}
-                          </th>
-                          <th className="num" style={{ width: 110 }}>
-                            {s.delta}
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {diff.changes.map((c) => (
-                          <tr key={c.path} className="click" onClick={() => show(c.path)} title={plain(c.path)}>
-                            <td>{plain(c.path)}</td>
-                            <td className="num">{b(c.before)}</td>
-                            <td className="num">{b(c.after)}</td>
-                            <td className="num" style={{ color: c.delta > 0 ? "#e15759" : "#59a14f" }}>
-                              {c.delta > 0 ? "+" : "-"}
-                              {b(Math.abs(c.delta))}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-                <p className="muted">{s.folderHint}</p>
-              </>
-            )}
-            {folder && (
-              <>
-                <h4>{s.folderHistory(plain(folder.path))}</h4>
-                <Chart series={[{ color: "#e15759", pts: folder.pts }]} />
-              </>
-            )}
           </div>
         </>
       )}
@@ -277,11 +233,25 @@ export function Insights() {
               <input type="checkbox" checked={cfg.enabled} onChange={(e) => setCfg({ enabled: e.target.checked })} /> {s.scheduleOn}
             </label>
             <label>
-              {s.every} <input type="number" min={1} max={90} value={cfg.days} onChange={(e) => setCfg({ days: Number(e.target.value) || 7 })} style={{ width: 70 }} />
+              {s.every}{" "}
+              <input type="number" min={1} max={90} value={cfg.days} onChange={(e) => setCfg({ days: Number(e.target.value) || 7 })} style={{ width: 70 }} />
             </label>
           </p>
+          {sched.can_background && (
+            <>
+              <label>
+                <input type="checkbox" disabled={!cfg.enabled} checked={cfg.background} onChange={(e) => setCfg({ background: e.target.checked })} /> {s.background}
+              </label>
+              <p className="muted">{s.backgroundHint}</p>
+            </>
+          )}
           <p>{sched.last ? s.lastRun(day(sched.last)) : s.neverRun}</p>
           <h4>{s.rules}</h4>
+          <p>
+            <button onClick={() => setCfg({ rules: sched.candidates.map((r) => r.id) })}>{s.allRules}</button>{" "}
+            <button onClick={() => setCfg({ rules: [] })}>{s.noRules}</button>
+          </p>
+          {cfg.rules.length === 0 && <p className="muted">{s.scanOnly}</p>}
           <div style={{ columns: "2 280px" }}>
             {sched.candidates.map((r) => (
               <label key={r.id} style={{ display: "block" }}>
@@ -299,6 +269,53 @@ export function Insights() {
           </p>
         </div>
       )}
+    </>
+  );
+}
+
+/** What grew and what got smaller, each one with a bar on the same scale. */
+function Changes({ changes, show, open }: { changes: Change[]; show: (path: string) => void; open?: string }) {
+  const { t, lang } = useT();
+  const s = t.insights;
+  const b = (n: number) => fmtBytes(n, lang);
+  if (!changes.length) return <p>{s.noChanges}</p>;
+  const max = Math.max(...changes.map((c) => Math.abs(c.delta)));
+  const groups = [
+    [s.grown, changes.filter((c) => c.delta > 0)],
+    [s.shrunk, changes.filter((c) => c.delta < 0)],
+  ] as const;
+  return (
+    <>
+      {groups.map(
+        ([title, list]) =>
+          list.length > 0 && (
+            <div key={title}>
+              <h4>{title}</h4>
+              <div className="changes">
+                {list.map((c) => (
+                  <button key={c.path} aria-pressed={c.path === open} onClick={() => show(c.path)} title={plain(c.path)}>
+                    <span className="cut">
+                      {c.is_file && <span className="chip">{s.file}</span>} {plain(c.path)}
+                    </span>
+                    <span className="track" aria-hidden>
+                      <span className={c.delta > 0 ? "up" : "down"} style={{ width: `${(Math.abs(c.delta) / max) * 100}%` }} />
+                    </span>
+                    <b>
+                      {c.delta > 0 ? "+" : "−"}
+                      {b(Math.abs(c.delta))}
+                    </b>
+                    <span className="muted">
+                      {b(c.before)} → {b(c.after)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ),
+      )}
+      <p className="muted">
+        {s.grewHint} {s.folderHint}
+      </p>
     </>
   );
 }

@@ -135,7 +135,7 @@ struct Setup {
     home: PathBuf,
     cat: Catalog,
     ctx: Context,
-    report: Report,
+    report: crate::intelligence::Report,
     db: Mutex<Storage>,
 }
 
@@ -185,6 +185,7 @@ fn setup(name: &str) -> Setup {
         roots: vec![home.clone()],
         env,
         apps,
+        programs: Default::default(),
     };
     let mut b = TreeBuilder::default();
     aegis_scanner::scan(
@@ -195,7 +196,7 @@ fn setup(name: &str) -> Setup {
         |_| {},
     )
     .unwrap();
-    let report = analyze(&b.finish(), &cat, &ctx.env, ctx.apps.clone());
+    let report = analyze(&b.finish(), &cat, &ctx.env, ctx.apps.clone(), &ctx.programs);
     Setup {
         home,
         cat,
@@ -222,7 +223,14 @@ impl Setup {
             .unwrap()
             .create_plan(method.as_str())
             .unwrap();
-        plan(&self.cat, &self.ctx, &self.report, &nodes, method, id)
+        plan(
+            &self.cat,
+            &self.ctx,
+            &self.report.findings,
+            &nodes,
+            method,
+            id,
+        )
     }
     fn run(&self, p: &Plan) -> PlanResult {
         execute(&self.cat, &self.ctx, &self.db, p, |_| {})
@@ -242,57 +250,75 @@ fn quarantine_moves_and_restore_brings_back() {
     assert_eq!(s.files("c/p/Cache"), 2);
 
     let r = s.run(&p);
-    assert_eq!(r.status, "Completed");
+    assert_eq!(r.status, PlanStatus::Completed);
     assert_eq!((r.files, r.failed), (3, 0));
     assert_eq!(s.files("c/p/Cache"), 0);
     assert!(s.home.join("c/p/Cache").is_dir(), "the folder itself stays");
     let log = s.db.lock().unwrap().operations(10).unwrap();
     assert!(log
         .iter()
-        .all(|o| o.status == "Completed" && o.quarantine.is_some()));
+        .all(|o| o.status == OpStatus::Completed && o.quarantine.is_some()));
 
     let op = r.ops.iter().find(|o| o.rule == "c.cache").unwrap();
-    let back = restore(&s.ctx, &s.db, op.id).unwrap();
+    let back = restore(&s.ctx, &s.db, op.id, false).unwrap();
     assert_eq!((back.files, back.failed), (2, 0));
     assert_eq!(
         fs::read(s.home.join("c/p/Cache/sub/b.bin")).unwrap().len(),
         2000
     );
     let row = s.db.lock().unwrap().operation(op.id).unwrap().unwrap();
-    assert_eq!(row.status, "Restored");
-    assert!(restore(&s.ctx, &s.db, op.id).is_err(), "only once");
+    assert_eq!(row.status, OpStatus::Restored);
+    assert!(restore(&s.ctx, &s.db, op.id, false).is_err(), "only once");
 }
 
 #[test]
-fn protected_and_review_findings_are_rejected() {
+fn protected_findings_are_rejected_and_review_ones_only_go_to_quarantine() {
     let s = setup("deny");
-    let p = s.plan(&["sys", "old"], CleanMethod::Quarantine);
-    let reason = |r: &str| p.ops.iter().find(|o| o.rule == r).unwrap().denied;
-    assert_eq!(reason("sys"), Some(DenyReason::Protected));
-    assert_eq!(reason("old"), Some(DenyReason::NotCleanable));
+    // Data of a removed application: never a delete, but the user can quarantine it.
+    let p = s.plan(&["old"], CleanMethod::Quarantine);
+    assert_eq!(p.ops[0].denied, None);
+    let p = s.plan(&["sys", "old"], CleanMethod::Delete);
+    let op = |r: &str| p.ops.iter().find(|o| o.rule == r).unwrap();
+    assert_eq!(op("sys").denied, Some(DenyReason::Protected));
+    assert_eq!(
+        (op("old").denied, op("old").method),
+        (None, CleanMethod::Quarantine)
+    );
     let r = s.run(&p);
-    assert_eq!(r.status, "Failed");
-    assert!(r.ops.iter().all(|o| o.status == OpStatus::Rejected));
-    assert_eq!((s.files("sys"), s.files("old")), (1, 1));
+    assert_eq!(r.status, PlanStatus::PartiallyCompleted);
+    assert_eq!((s.files("sys"), s.files("old")), (1, 0));
+    let old = r.ops.iter().find(|o| o.rule == "old").unwrap();
+    assert!(old.quarantine.is_some());
+    restore(&s.ctx, &s.db, old.id, false).unwrap();
+    assert_eq!(s.files("old"), 1);
     // Rejections are in the log too.
     let log = s.db.lock().unwrap().operations(10).unwrap();
-    assert_eq!(log.iter().filter(|o| o.status == "Rejected").count(), 2);
+    assert_eq!(
+        log.iter()
+            .filter(|o| o.status == OpStatus::Rejected)
+            .count(),
+        1
+    );
 }
 
 #[test]
-fn direct_delete_only_where_the_rule_allows_it() {
+fn a_delete_plan_moves_the_rest_to_quarantine() {
     let s = setup("del");
     let p = s.plan(&["c.cache", "q.cache"], CleanMethod::Delete);
     let q = p.ops.iter().find(|o| o.rule == "q.cache").unwrap();
-    assert_eq!(q.denied, Some(DenyReason::MethodNotAllowed));
+    assert_eq!((q.denied, q.method), (None, CleanMethod::Quarantine));
     let r = s.run(&p);
+    assert_eq!(r.status, PlanStatus::Completed);
+    assert_eq!((s.files("c/p/Cache"), s.files("q")), (0, 0));
+    for o in &r.ops {
+        assert_eq!(o.quarantine.is_some(), o.rule == "q.cache", "{}", o.rule);
+    }
+    let log = s.db.lock().unwrap().operations(10).unwrap();
+    let method = |r: &str| log.iter().find(|o| o.rule == r).unwrap().method.clone();
     assert_eq!(
-        r.status, "PartiallyCompleted",
-        "a partial plan is not a full success"
+        (method("c.cache"), method("q.cache")),
+        ("delete".into(), "quarantine".into())
     );
-    assert_eq!(s.files("c/p/Cache"), 0);
-    assert_eq!(s.files("q"), 1);
-    assert!(r.ops.iter().all(|o| o.quarantine.is_none()));
 }
 
 #[test]
@@ -365,8 +391,15 @@ fn an_interrupted_quarantine_is_recovered_and_restorable() {
     let id = {
         let db = s.db.lock().unwrap();
         let plan = db.create_plan("quarantine").unwrap();
-        db.start_operation(plan, "q.cache", 1, &target.to_string_lossy(), "quarantine")
-            .unwrap()
+        db.start_operation(
+            plan,
+            "q.cache",
+            1,
+            &target.to_string_lossy(),
+            "quarantine",
+            "user",
+        )
+        .unwrap()
     };
     // The process stopped after the first move.
     let dir = s.ctx.quarantine.join(format!("op-{id}"));
@@ -379,7 +412,7 @@ fn an_interrupted_quarantine_is_recovered_and_restorable() {
         reason: "Q".into(),
         created: 0,
     };
-    aegis_cleaner::quarantine_contents(&target, &dir, &m).unwrap();
+    aegis_cleaner::quarantine_contents(&target, None, &dir, &m).unwrap();
     s.db.lock()
         .unwrap()
         .set_quarantine(id, &dir.to_string_lossy())
@@ -387,8 +420,8 @@ fn an_interrupted_quarantine_is_recovered_and_restorable() {
 
     assert_eq!(recover(&s.db), 1);
     let row = s.db.lock().unwrap().operation(id).unwrap().unwrap();
-    assert_eq!((row.status.as_str(), row.files), ("Interrupted", 1));
-    restore(&s.ctx, &s.db, id).unwrap();
+    assert_eq!((row.status, row.files), (OpStatus::Interrupted, 1));
+    restore(&s.ctx, &s.db, id, false).unwrap();
     assert_eq!(s.files("q"), 1);
 }
 
@@ -405,9 +438,9 @@ fn a_changed_manifest_blocks_restore() {
         serde_json::to_vec(&m).unwrap(),
     )
     .unwrap();
-    assert!(restore(&s.ctx, &s.db, op.id).is_err());
+    assert!(restore(&s.ctx, &s.db, op.id, false).is_err());
     // Purge still works: it only deletes inside the quarantine.
-    purge(&s.ctx, &s.db, op.id).unwrap();
+    purge(&s.ctx, &s.db, op.id, "user", &Default::default()).unwrap();
     assert!(!dir.exists());
     assert!(s.home.join("personal/thesis.docx").exists());
 }
@@ -443,7 +476,7 @@ fn a_rule_command_runs_when_its_tool_is_here() {
     let log = s.db.lock().unwrap().operations(10).unwrap();
     assert!(log
         .iter()
-        .any(|o| o.method == "command" && o.status == "Completed"));
+        .any(|o| o.method == "command" && o.status == OpStatus::Completed));
 }
 
 #[test]
@@ -468,7 +501,7 @@ fn a_schedule_runs_only_the_enabled_undoable_rules() {
     assert_eq!(p.method, CleanMethod::Quarantine);
 
     let r = s.run(&p);
-    assert_eq!((r.status.as_str(), r.files), ("Completed", 2));
+    assert_eq!((r.status, r.files), (PlanStatus::Completed, 2));
     assert_eq!(s.files("c/p/Cache"), 0);
     // Nothing else changed.
     assert_eq!(s.files("q"), 1);
@@ -476,9 +509,241 @@ fn a_schedule_runs_only_the_enabled_undoable_rules() {
     assert_eq!(s.files("personal"), 1);
     let op = r.ops.iter().find(|o| o.rule == "c.cache").unwrap();
     assert!(op.quarantine.is_some(), "a scheduled run is undoable");
-    assert!(restore(&s.ctx, &s.db, op.id).is_ok());
+    assert!(restore(&s.ctx, &s.db, op.id, false).is_ok());
 
     // No enabled rule with something to clean: no plan.
     let none = crate::schedule::prepare(&s.cat, &s.ctx, &s.report, &["sys".into()], &s.db).unwrap();
     assert!(none.is_none());
+}
+
+#[test]
+fn a_changed_quarantine_needs_the_consent_of_the_user() {
+    let s = setup("seal");
+    let r = s.run(&s.plan(&["q.cache"], CleanMethod::Quarantine));
+    let op = &r.ops[0];
+    let held = op.quarantine.clone().unwrap().join("payload/extra.exe");
+    fs::write(&held, b"not from Aegis").unwrap();
+    let e = restore(&s.ctx, &s.db, op.id, false).unwrap_err();
+    assert!(matches!(e, AppError::QuarantineChanged));
+    assert_eq!(s.files("q"), 0, "nothing moves before the consent");
+    assert_eq!(restore(&s.ctx, &s.db, op.id, true).unwrap().files, 2);
+}
+
+#[test]
+fn shared_space_is_not_in_the_plan_nor_in_the_result() {
+    let mut s = setup("shared");
+    let all = s.plan(&["q.cache"], CleanMethod::Quarantine).ops[0].frees;
+    for f in &mut s.report.findings {
+        f.reclaimable -= f.reclaimable.min(4096);
+    }
+    let p = s.plan(&["q.cache"], CleanMethod::Quarantine);
+    assert_eq!(p.ops[0].size.allocated, all);
+    assert_eq!(p.ops[0].frees, all - 4096);
+    assert_eq!(s.run(&p).bytes, all - 4096);
+}
+
+/// Environment of the child process in the tests that kill Aegis in the middle of its work.
+const CHILD: &str = "AEGIS_KILL_TEST";
+
+/// Not a test by itself: the victim. It moves or deletes until the parent kills it.
+#[test]
+#[ignore = "started by the kill tests"]
+fn kill_test_child() {
+    let Some(arg) = std::env::var_os(CHILD) else {
+        return;
+    };
+    let root = PathBuf::from(arg);
+    let (from, op) = (root.join("cache"), root.join("q/op-1"));
+    if root.join("purge").exists() {
+        aegis_cleaner::purge(&op, &Default::default()).unwrap();
+    } else {
+        let m = Manifest {
+            version: 1,
+            operation: 1,
+            origin: from.clone(),
+            rule: "q.cache".into(),
+            rule_version: 1,
+            reason: "Q".into(),
+            created: 0,
+        };
+        aegis_cleaner::quarantine_contents(&from, None, &op, &m).unwrap();
+    }
+}
+
+/// Starts the child and kills it as soon as `now` is true, like a crash or a power loss.
+/// True when the child was still in the middle of its work.
+fn kill_when(root: &Path, now: impl Fn() -> bool) -> bool {
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "cleanup::tests::kill_test_child"])
+        .env(CHILD, root)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            return false;
+        }
+        if now() {
+            child.kill().unwrap();
+            return !child.wait().unwrap().success();
+        }
+    }
+}
+
+fn names(dir: &Path) -> HashSet<String> {
+    let list = fs::read_dir(dir).into_iter().flatten().flatten();
+    list.map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// A real kill in the middle of a quarantine and in the middle of a purge. No file can be lost
+/// or be in two places, and the next start brings the log and the disk together again.
+#[test]
+fn a_killed_process_loses_nothing() {
+    const N: usize = 3000;
+    let s = setup("kill");
+    let root = s.home.join("kill");
+    let (from, q) = (root.join("cache"), root.join("q"));
+    let held = q.join("op-1/payload");
+    fs::create_dir_all(&from).unwrap();
+    fs::create_dir_all(&q).unwrap();
+    for i in 0..N {
+        fs::write(from.join(i.to_string()), i.to_string()).unwrap();
+    }
+    let ctx = Context {
+        quarantine: q.clone(),
+        ..Context {
+            env: s.ctx.env.clone(),
+            apps: s.ctx.apps.clone(),
+            roots: s.ctx.roots.clone(),
+            quarantine: PathBuf::new(),
+            keep: Vec::new(),
+            programs: Default::default(),
+        }
+    };
+    let id = {
+        let db = s.db.lock().unwrap();
+        let plan = db.create_plan("quarantine").unwrap();
+        let t = from.to_string_lossy();
+        let id = db
+            .start_operation(plan, "q.cache", 1, &t, "quarantine", "user")
+            .unwrap();
+        db.set_quarantine(id, &q.join("op-1").to_string_lossy())
+            .unwrap();
+        id
+    };
+    assert_eq!(id, 1);
+
+    let cut = kill_when(&root, || names(&held).len() > 20);
+    assert!(cut, "the child ended before the kill: make N larger");
+    let (left, moved) = (names(&from), names(&held));
+    assert!(!left.is_empty() && !moved.is_empty());
+    assert!(left.is_disjoint(&moved), "a file is in one place only");
+    assert_eq!(left.len() + moved.len(), N, "no file is lost");
+
+    // The next start: the quarantine can be restored, and everything is back.
+    assert_eq!(recover(&s.db), 1);
+    let back = restore(&ctx, &s.db, id, false).unwrap();
+    assert_eq!((back.files as usize, back.failed), (moved.len(), 0));
+    for i in 0..N {
+        let text = fs::read_to_string(from.join(i.to_string())).unwrap();
+        assert_eq!(text, i.to_string());
+    }
+
+    // Now a purge that is killed. The files of another folder must not change.
+    let id = {
+        let db = s.db.lock().unwrap();
+        let plan = db.create_plan("quarantine").unwrap();
+        let t = from.to_string_lossy();
+        let id = db
+            .start_operation(plan, "q.cache", 1, &t, "quarantine", "user")
+            .unwrap();
+        db.set_quarantine(id, &q.join("op-1").to_string_lossy())
+            .unwrap();
+        id
+    };
+    let m = Manifest {
+        version: 1,
+        operation: id,
+        origin: from.clone(),
+        rule: "q.cache".into(),
+        rule_version: 1,
+        reason: "Q".into(),
+        created: 0,
+    };
+    aegis_cleaner::quarantine_contents(&from, None, &q.join("op-1"), &m).unwrap();
+    recover(&s.db);
+    s.db.lock()
+        .unwrap()
+        .set_phase(id, Some(Phase::Purging))
+        .unwrap();
+    fs::write(root.join("purge"), b"").unwrap();
+    let cut = kill_when(&root, || names(&held).len() < N - 20);
+    assert!(cut, "the child ended before the kill: make N larger");
+    assert!(!names(&held).is_empty());
+    assert!(
+        restore(&ctx, &s.db, id, true).is_err(),
+        "a purge that started is not restorable"
+    );
+    assert_eq!(resume(&ctx, &s.db), 1);
+    assert!(!q.join("op-1").exists());
+    let row = s.db.lock().unwrap().operation(id).unwrap().unwrap();
+    assert!(row.purged_at.is_some() && row.phase.is_none());
+    assert_eq!(resume(&ctx, &s.db), 0);
+    assert!(s.home.join("personal/thesis.docx").exists());
+}
+
+#[test]
+fn a_restore_that_was_cut_is_offered_again() {
+    let s = setup("cut-restore");
+    let r = s.run(&s.plan(&["c.cache", "q.cache"], CleanMethod::Quarantine));
+    let op = |rule: &str| r.ops.iter().find(|o| o.rule == rule).unwrap();
+    let (c, q) = (op("c.cache"), op("q.cache"));
+    let phase = |id| {
+        s.db.lock()
+            .unwrap()
+            .set_phase(id, Some(Phase::Restoring))
+            .unwrap()
+    };
+    // Cut after the first item.
+    phase(c.id);
+    let held = c.quarantine.clone().unwrap().join("payload/a.bin");
+    fs::rename(held, s.home.join("c/p/Cache/a.bin")).unwrap();
+    // Cut after the last item, before the log.
+    phase(q.id);
+    aegis_cleaner::restore(q.quarantine.as_ref().unwrap(), &s.home.join("q")).unwrap();
+
+    assert_eq!(resume(&s.ctx, &s.db), 2);
+    let row = |id| s.db.lock().unwrap().operation(id).unwrap().unwrap();
+    assert_eq!(row(q.id).status, OpStatus::Restored);
+    assert!(row(c.id).phase.is_none());
+    restore(&s.ctx, &s.db, c.id, false).unwrap();
+    assert_eq!(s.files("c/p/Cache"), 2);
+}
+
+/// Windows refuses to delete an item that a program holds open.
+#[cfg(windows)]
+#[test]
+fn a_purge_that_cannot_end_says_so_and_goes_on_later() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let s = setup("stuck-purge");
+    let r = s.run(&s.plan(&["c.cache"], CleanMethod::Quarantine));
+    let op = &r.ops[0];
+    let held = op.quarantine.clone().unwrap().join("payload/a.bin");
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&held)
+        .unwrap();
+
+    let out = purge(&s.ctx, &s.db, op.id, "user", &Progress::default()).unwrap();
+    assert_eq!(out.failed, 1);
+    let left = quarantines(&s.db).unwrap();
+    assert_eq!((left.len(), left[0].files), (1, 1), "only what is left");
+    assert!(left[0].bytes < op.outcome.bytes);
+    assert_eq!(resume(&s.ctx, &s.db), 0, "it did not end");
+
+    drop(f);
+    assert_eq!(resume(&s.ctx, &s.db), 1);
+    assert!(quarantines(&s.db).unwrap().is_empty());
 }

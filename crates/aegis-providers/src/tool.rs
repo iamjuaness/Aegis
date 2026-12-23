@@ -70,8 +70,8 @@ fn tail(s: &str) -> String {
 /// Runs `cmd` (program, then arguments) and waits up to `timeout`. A tool that does not stop
 /// in time is stopped. Err when the tool is not on PATH or cannot start.
 pub fn run(cmd: &[String], timeout: Duration) -> io::Result<Run> {
-    let (program, args) = cmd
-        .split_first()
+    let program = cmd
+        .first()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty command"))?;
     let exe = find(program).ok_or_else(|| {
         io::Error::new(
@@ -79,8 +79,14 @@ pub fn run(cmd: &[String], timeout: Duration) -> io::Result<Run> {
             format!("{program} is not on this computer"),
         )
     })?;
+    run_exe(&exe, cmd, timeout)
+}
+
+/// Like `run`, with the full path of the program. For a tool of Windows, so that PATH cannot
+/// select another program.
+pub fn run_exe(exe: &Path, cmd: &[String], timeout: Duration) -> io::Result<Run> {
     let mut c = Command::new(exe);
-    c.args(args)
+    c.args(cmd.iter().skip(1))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

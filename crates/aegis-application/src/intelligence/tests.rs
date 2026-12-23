@@ -159,7 +159,7 @@ fn report(installed: bool, running: bool) -> Report {
         HashSet::new()
     };
     let apps = detect_apps(&c, &env, |p| installed && p == bin, &procs);
-    analyze(&tree(), &c, &env, apps)
+    analyze(&tree(), &c, &env, apps, &Default::default())
 }
 
 fn find<'a>(r: &'a Report, rule: &str) -> &'a Finding {
@@ -211,6 +211,46 @@ fn small_findings_are_not_recommended() {
 }
 
 #[test]
+fn a_profile_changes_only_the_selection() {
+    let chosen =
+        |r: &mut Report, p| {
+            r.select(p);
+            let sum: u64 = r
+                .findings
+                .iter()
+                .filter(|f| f.recommended)
+                .map(|f| f.reclaimable)
+                .sum();
+            assert_eq!(sum, r.totals.recommended);
+            assert!(r.findings.iter().all(|f| !f.recommended
+                || matches!(f.safety, SafetyClass::Safe | SafetyClass::Conditional)));
+            let ids = r.findings.iter().filter(|f| f.recommended);
+            ids.map(|f| f.rule.clone()).collect::<Vec<_>>()
+        };
+    let mut r = report(true, false);
+    assert_eq!(chosen(&mut r, Profile::Careful), ["tool.cache"]);
+    assert_eq!(chosen(&mut r, Profile::Balanced), ["tool.cache"]);
+    let all = chosen(&mut r, Profile::Advanced);
+    assert_eq!(all, ["tool.cache", "big.cache"]);
+    // The cache of an open program is conditional: the careful profile leaves it.
+    let mut r = report(true, true);
+    assert!(chosen(&mut r, Profile::Careful).is_empty());
+    assert_eq!(chosen(&mut r, Profile::Balanced), ["tool.cache"]);
+    // Data of a removed program needs a review: no profile selects it.
+    let mut r = report(false, false);
+    let all = chosen(&mut r, Profile::Advanced);
+    assert!(!all.contains(&"tool.orphan".to_string()));
+}
+
+#[test]
+fn an_unknown_profile_is_the_careful_one() {
+    assert_eq!(Profile::parse(None), Profile::Balanced);
+    assert_eq!(Profile::parse(Some("balanced")), Profile::Balanced);
+    assert_eq!(Profile::parse(Some("advanced")), Profile::Advanced);
+    assert_eq!(Profile::parse(Some("other")), Profile::Careful);
+}
+
+#[test]
 fn a_running_app_makes_its_cache_conditional() {
     let r = report(true, true);
     let c = find(&r, "tool.cache");
@@ -243,4 +283,43 @@ fn reports_are_reproducible() {
 #[test]
 fn builtin_catalog_loads() {
     assert_eq!(super::catalog().version, aegis_rules::CATALOG_VERSION);
+}
+
+#[test]
+fn only_files_whose_names_all_go_away_free_space() {
+    let d = std::env::temp_dir().join(format!("aegis-links-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("store")).unwrap();
+    std::fs::create_dir_all(d.join("mods/sub")).unwrap();
+    let data = vec![1u8; 8192];
+    // `a` is in the store too. `b` has its two names in `mods`. `c` has one name.
+    std::fs::write(d.join("store/a"), &data).unwrap();
+    std::fs::hard_link(d.join("store/a"), d.join("mods/a")).unwrap();
+    std::fs::write(d.join("mods/b"), &data).unwrap();
+    std::fs::hard_link(d.join("mods/b"), d.join("mods/sub/b")).unwrap();
+    std::fs::write(d.join("mods/c"), &data).unwrap();
+    let mut b = TreeBuilder::default();
+    aegis_scanner::scan(
+        std::slice::from_ref(&d),
+        &Default::default(),
+        &AtomicBool::new(false),
+        |l| l.iter().for_each(|e| b.push(e)),
+        |_| {},
+    )
+    .unwrap();
+    let mut t = b.finish();
+    let root = t.roots()[0];
+    let id = |t: &Tree, name: &str| t.children(root).find(|c| c.1 == name).unwrap().0;
+    let (mods, store) = (id(&t, "mods"), id(&t, "store"));
+    for n in [mods, store, root] {
+        check_node(&mut t, n, &AtomicBool::new(false));
+    }
+    assert_eq!(t.shared_allocated(mods), 8192 + 8192);
+    assert_eq!(t.shared_allocated(store), 8192);
+    assert_eq!(t.shared_allocated(root), 8192 + 8192);
+    assert!(t.unchecked_files(mods).is_none(), "one check is enough");
+    // After a change, the old check is not valid.
+    t.mark_cleaned(mods, 0, 0, 0);
+    assert_eq!(t.shared_allocated(mods), 0);
+    std::fs::remove_dir_all(d).unwrap();
 }

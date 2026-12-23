@@ -6,9 +6,9 @@ use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
         mpsc::sync_channel,
-        Condvar, Mutex,
+        Arc, Condvar, Mutex,
     },
     time::{Duration, Instant},
 };
@@ -58,8 +58,39 @@ pub struct Metrics {
     pub entries_per_sec: u64,
 }
 
+mod journal;
 #[cfg(any(windows, test))]
 mod mft;
+pub use journal::{changes, mark, Changed, Mark};
+
+/// Stops a scan for some time. The threads wait and keep what they have.
+#[derive(Debug, Default)]
+pub struct Pause {
+    since: Mutex<Option<Instant>>,
+    on: AtomicBool,
+    lost_ms: AtomicU64,
+}
+
+impl Pause {
+    pub fn set(&self, on: bool) {
+        let mut since = self.since.lock().unwrap_or_else(|e| e.into_inner());
+        match (on, since.take()) {
+            (true, old) => *since = old.or(Some(Instant::now())),
+            (false, Some(t)) => {
+                self.lost_ms
+                    .fetch_add(t.elapsed().as_millis() as u64, Relaxed);
+            }
+            (false, None) => {}
+        }
+        self.on.store(on, Relaxed);
+    }
+
+    fn wait(&self, cancel: &AtomicBool) {
+        while self.on.load(Relaxed) && !cancel.load(Relaxed) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ScanSummary {
@@ -81,6 +112,23 @@ pub struct ScanOptions {
     /// Windows: read the MFT of a whole NTFS volume (fast, needs administrator rights). When it
     /// is not possible, the scan walks the folders.
     pub use_mft: bool,
+    /// Lets the user stop the scan for some time.
+    pub pause: Option<Arc<Pause>>,
+}
+
+impl ScanOptions {
+    fn wait(&self, cancel: &AtomicBool) {
+        if let Some(p) = &self.pause {
+            p.wait(cancel);
+        }
+    }
+
+    /// Writes the time and the speed. The time of a pause does not count.
+    fn stamp(&self, m: &mut Metrics, start: Instant) {
+        let lost = self.pause.as_ref().map_or(0, |p| p.lost_ms.load(Relaxed));
+        m.elapsed_ms = (start.elapsed().as_millis() as u64).saturating_sub(lost);
+        m.entries_per_sec = (m.files + m.dirs) * 1000 / m.elapsed_ms.max(1);
+    }
 }
 
 impl Default for ScanOptions {
@@ -91,6 +139,7 @@ impl Default for ScanOptions {
             batch_size: 1000,
             max_errors: 1000,
             use_mft: true,
+            pause: None,
         }
     }
 }
@@ -193,8 +242,14 @@ struct Queue {
     next_id: AtomicU32,
 }
 
-fn worker(q: &Queue, tx: std::sync::mpsc::SyncSender<Msg>, cancel: &AtomicBool, one_fs: bool) {
+fn worker(
+    q: &Queue,
+    tx: std::sync::mpsc::SyncSender<Msg>,
+    cancel: &AtomicBool,
+    opts: &ScanOptions,
+) {
     loop {
+        opts.wait(cancel);
         let job = {
             let mut s = q.stack.lock().unwrap();
             loop {
@@ -210,11 +265,50 @@ fn worker(q: &Queue, tx: std::sync::mpsc::SyncSender<Msg>, cancel: &AtomicBool, 
                 s = q.cv.wait_timeout(s, Duration::from_millis(50)).unwrap().0;
             }
         };
-        walk_dir(q, &tx, &job, one_fs);
+        walk_dir(q, &tx, &job, opts.one_filesystem);
         if q.pending.fetch_sub(1, Relaxed) == 1 {
             q.cv.notify_all();
         }
     }
+}
+
+fn entry(id: u32, parent: u32, path: PathBuf, depth: u32, md: &std::fs::Metadata) -> Entry {
+    let (kind, logical, alloc) = if is_link_like(md) {
+        (EntryKind::Link, 0, 0)
+    } else if md.is_dir() {
+        (EntryKind::Dir, 0, 0)
+    } else {
+        (EntryKind::File, md.len(), allocated_size(&path, md))
+    };
+    Entry {
+        id,
+        parent: Some(parent),
+        path,
+        kind,
+        depth,
+        logical_size: logical,
+        allocated_size: alloc,
+        identity: identity_of(md),
+        shared: is_shared(md),
+        modified: modified_secs(md),
+    }
+}
+
+/// The entries of one folder, and the items that Aegis could not read. The caller sets the
+/// ids. `depth` is the depth of the folder.
+pub fn list(dir: &Path, depth: u32) -> std::io::Result<(Vec<Entry>, Vec<ScanError>)> {
+    let (mut out, mut bad) = (Vec::new(), Vec::new());
+    for de in std::fs::read_dir(dir)? {
+        // DirEntry::metadata does not follow links.
+        match de.and_then(|d| Ok((d.path(), d.metadata()?))) {
+            Ok((path, md)) => out.push(entry(0, 0, path, depth + 1, &md)),
+            Err(e) => bad.push(ScanError {
+                path: dir.to_path_buf(),
+                message: e.to_string(),
+            }),
+        }
+    }
+    Ok((out, bad))
 }
 
 fn walk_dir(q: &Queue, tx: &std::sync::mpsc::SyncSender<Msg>, job: &Job, one_fs: bool) {
@@ -247,38 +341,27 @@ fn walk_dir(q: &Queue, tx: &std::sync::mpsc::SyncSender<Msg>, job: &Job, one_fs:
         };
         let depth = job.depth + 1;
         let id = q.next_id.fetch_add(1, Relaxed);
-        let (kind, logical, alloc) = if is_link_like(&md) {
-            let _ = tx.send(Msg::Skipped);
-            (EntryKind::Link, 0, 0)
-        } else if md.is_dir() {
-            if one_fs && job.dev != 0 && dev_of(&md) != job.dev {
+        let e = entry(id, job.id, path, depth, &md);
+        match e.kind {
+            EntryKind::Link => {
                 let _ = tx.send(Msg::Skipped);
-                continue;
             }
-            q.pending.fetch_add(1, Relaxed);
-            q.stack.lock().unwrap().push(Job {
-                id,
-                path: path.clone(),
-                depth,
-                dev: job.dev,
-            });
-            q.cv.notify_one();
-            (EntryKind::Dir, 0, 0)
-        } else {
-            (EntryKind::File, md.len(), allocated_size(&path, &md))
-        };
-        let e = Entry {
-            id,
-            parent: Some(job.id),
-            path,
-            kind,
-            depth,
-            logical_size: logical,
-            allocated_size: alloc,
-            identity: identity_of(&md),
-            shared: is_shared(&md),
-            modified: modified_secs(&md),
-        };
+            EntryKind::Dir => {
+                if one_fs && job.dev != 0 && dev_of(&md) != job.dev {
+                    let _ = tx.send(Msg::Skipped);
+                    continue;
+                }
+                q.pending.fetch_add(1, Relaxed);
+                q.stack.lock().unwrap().push(Job {
+                    id,
+                    path: e.path.clone(),
+                    depth,
+                    dev: job.dev,
+                });
+                q.cv.notify_one();
+            }
+            EntryKind::File => {}
+        }
         if tx.send(Msg::Entry(e)).is_err() {
             return; // consumidor termino
         }
@@ -288,24 +371,22 @@ fn walk_dir(q: &Queue, tx: &std::sync::mpsc::SyncSender<Msg>, job: &Job, one_fs:
 /// The drive letter when the only root is the root folder of a volume (`\\?\C:\`).
 #[cfg(windows)]
 fn volume_letter(roots: &[PathBuf]) -> Option<char> {
+    match roots {
+        [r] if r.components().count() == 2 => drive_letter(r),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+fn drive_letter(path: &Path) -> Option<char> {
     use std::path::{Component, Prefix};
-    let [r] = roots else { return None };
-    let mut c = r.components();
-    let (Some(Component::Prefix(p)), Some(Component::RootDir), None) =
-        (c.next(), c.next(), c.next())
-    else {
+    let Component::Prefix(p) = path.components().next()? else {
         return None;
     };
     match p.kind() {
         Prefix::VerbatimDisk(d) | Prefix::Disk(d) => Some(d as char),
         _ => None,
     }
-}
-
-fn stamp(m: &mut Metrics, start: Instant) {
-    let secs = start.elapsed().as_secs_f64().max(0.001);
-    m.elapsed_ms = start.elapsed().as_millis() as u64;
-    m.entries_per_sec = ((m.files + m.dirs) as f64 / secs) as u64;
 }
 
 /// Recorre las raices. `on_batch` recibe entradas en lotes; `on_progress`, metricas cada ~200 ms.
@@ -325,7 +406,7 @@ pub fn scan(
         let r = mft::scan_volume(
             letter,
             roots[0].clone(),
-            opts.batch_size,
+            opts,
             cancel,
             &mut on_batch,
             &mut on_progress,
@@ -335,43 +416,68 @@ pub fn scan(
             Err(e) => note = Some(format!("The MFT was not used: {e}")),
         }
     }
+    let (mut m, mut first, mut starts) = (Metrics::default(), Vec::new(), Vec::new());
+    for (id, r) in (0u32..).zip(&roots) {
+        let md = std::fs::symlink_metadata(r)
+            .map_err(|e| AegisError::Io(format!("{}: {e}", r.display())))?;
+        first.push(Entry {
+            parent: None,
+            kind: EntryKind::Dir,
+            ..entry(id, 0, r.clone(), 0, &md)
+        });
+        starts.push(Start {
+            id,
+            path: r.clone(),
+            depth: 0,
+        });
+    }
+    m.dirs = first.len() as u64;
+    let next_id = first.len() as u32;
+    on_batch(first);
+    let mut sum = walk(starts, next_id, m, opts, cancel, on_batch, on_progress);
+    sum.note = note;
+    Ok(sum)
+}
+
+/// A folder for `walk`. Its own entry is known already.
+#[derive(Debug, Clone)]
+pub struct Start {
+    pub id: u32,
+    pub path: PathBuf,
+    pub depth: u32,
+}
+
+/// Reads everything below the start folders. The new entries get the ids from `first_id` up.
+/// `m` holds the totals of the entries that the caller has already.
+pub fn walk(
+    starts: Vec<Start>,
+    first_id: u32,
+    mut m: Metrics,
+    opts: &ScanOptions,
+    cancel: &AtomicBool,
+    mut on_batch: impl FnMut(Vec<Entry>),
+    mut on_progress: impl FnMut(&Metrics),
+) -> ScanSummary {
     let start = Instant::now();
-    let mut m = Metrics::default();
     let mut errors = Vec::new();
     let mut batch = Vec::with_capacity(opts.batch_size);
     let mut last = Instant::now();
-
     let q = Queue {
-        stack: Mutex::new(Vec::new()),
+        pending: AtomicUsize::new(starts.len()),
+        stack: Mutex::new(
+            starts
+                .into_iter()
+                .map(|s| Job {
+                    dev: std::fs::symlink_metadata(&s.path).map_or(0, |md| dev_of(&md)),
+                    id: s.id,
+                    path: s.path,
+                    depth: s.depth,
+                })
+                .collect(),
+        ),
         cv: Condvar::new(),
-        pending: AtomicUsize::new(0),
-        next_id: AtomicU32::new(0),
+        next_id: AtomicU32::new(first_id),
     };
-    let mut root_entries = Vec::new();
-    for r in &roots {
-        let md = std::fs::symlink_metadata(r)
-            .map_err(|e| AegisError::Io(format!("{}: {e}", r.display())))?;
-        let id = q.next_id.fetch_add(1, Relaxed);
-        root_entries.push(Entry {
-            id,
-            parent: None,
-            path: r.clone(),
-            kind: EntryKind::Dir,
-            depth: 0,
-            logical_size: 0,
-            allocated_size: 0,
-            identity: identity_of(&md),
-            shared: false,
-            modified: modified_secs(&md),
-        });
-        q.pending.fetch_add(1, Relaxed);
-        q.stack.lock().unwrap().push(Job {
-            id,
-            path: r.clone(),
-            depth: 0,
-            dev: dev_of(&md),
-        });
-    }
 
     // Canal acotado: si el consumidor se atrasa, los workers esperan (backpressure).
     let (tx, rx) = sync_channel::<Msg>(opts.workers * 256);
@@ -394,15 +500,12 @@ pub fn scan(
         }
         Msg::Skipped => m.skipped += 1,
     };
-    for e in root_entries {
-        tally(Msg::Entry(e), &mut m, &mut batch);
-    }
 
     std::thread::scope(|s| {
         for _ in 0..opts.workers.max(1) {
             let tx = tx.clone();
             let q = &q;
-            s.spawn(move || worker(q, tx, cancel, opts.one_filesystem));
+            s.spawn(move || worker(q, tx, cancel, opts));
         }
         drop(tx);
         for msg in rx {
@@ -412,7 +515,7 @@ pub fn scan(
             }
             if last.elapsed() >= Duration::from_millis(200) {
                 last = Instant::now();
-                stamp(&mut m, start);
+                opts.stamp(&mut m, start);
                 on_progress(&m);
             }
         }
@@ -420,14 +523,14 @@ pub fn scan(
     if !batch.is_empty() {
         on_batch(batch);
     }
-    stamp(&mut m, start);
+    opts.stamp(&mut m, start);
     on_progress(&m);
-    Ok(ScanSummary {
+    ScanSummary {
         metrics: m,
         cancelled: cancel.load(Relaxed),
         errors,
-        note,
-    })
+        note: None,
+    }
 }
 
 #[cfg(test)]

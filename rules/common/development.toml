@@ -186,7 +186,7 @@ counter_examples = ["{data}/uv/python"]
 
 [[rule]]
 id = "dev.nuget-cache.windows"
-version = 1
+version = 2
 provider = "package-manager"
 os = "windows"
 kind = "cache"
@@ -194,7 +194,6 @@ safety = "Safe"
 risk = "low"
 method = "direct_delete"
 confidence = 95
-command = ["dotnet", "nuget", "locals", "http-cache", "--clear"]
 name = { en = "NuGet HTTP cache", es = "Caché HTTP de NuGet" }
 reason = { en = "Package downloads of NuGet. NuGet downloads them again when a project needs them. Installed packages stay.", es = "Descargas de paquetes de NuGet. NuGet las descarga de nuevo cuando un proyecto las necesita. Los paquetes instalados se quedan." }
 locations = ["{local_app_data}/NuGet/v3-cache"]
@@ -203,7 +202,7 @@ counter_examples = ["{home}/.nuget/packages"]
 
 [[rule]]
 id = "dev.nuget-cache.linux"
-version = 1
+version = 2
 provider = "package-manager"
 os = "linux"
 kind = "cache"
@@ -211,7 +210,6 @@ safety = "Safe"
 risk = "low"
 method = "direct_delete"
 confidence = 95
-command = ["dotnet", "nuget", "locals", "http-cache", "--clear"]
 name = { en = "NuGet HTTP cache", es = "Caché HTTP de NuGet" }
 reason = { en = "Package downloads of NuGet. NuGet downloads them again when a project needs them. Installed packages stay.", es = "Descargas de paquetes de NuGet. NuGet las descarga de nuevo cuando un proyecto las necesita. Los paquetes instalados se quedan." }
 locations = ["{data}/NuGet/v3-cache"]
@@ -301,3 +299,99 @@ reason = { en = "Caches and indexes of JetBrains IDEs. The IDE creates them agai
 locations = ["{cache}/JetBrains/*/caches", "{cache}/JetBrains/*/index", "{cache}/JetBrains/*/jcef_cache"]
 examples = ["{cache}/JetBrains/IntelliJIdea2024.3/caches"]
 counter_examples = ["{data}/JetBrains/IntelliJIdea2024.3/plugins", "{config}/JetBrains/IntelliJIdea2024.3/options"]
+
+[[rule]]
+id = "dev.electron-cache.windows"
+version = 1
+provider = "development"
+os = "windows"
+kind = "cache"
+safety = "Safe"
+risk = "low"
+method = "direct_delete"
+confidence = 95
+name = { en = "Electron download cache", es = "Caché de descargas de Electron" }
+reason = { en = "Electron packages that npm downloaded to build applications. The tools download them again when a build needs them.", es = "Paquetes de Electron que npm descargó para compilar aplicaciones. Las herramientas los descargan de nuevo cuando una compilación los necesita." }
+locations = ["{local_app_data}/electron/Cache", "{local_app_data}/electron-builder/Cache"]
+examples = ["{local_app_data}/electron/Cache/x"]
+counter_examples = ["{local_app_data}/electron/other"]
+
+[[rule]]
+id = "dev.gradle-wrapper"
+version = 1
+provider = "development"
+os = "any"
+kind = "cache"
+safety = "Conditional"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+name = { en = "Gradle versions", es = "Versiones de Gradle" }
+reason = { en = "Gradle versions that the wrapper of each project downloaded. The wrapper downloads the version again at the next build.", es = "Versiones de Gradle que descargó el wrapper de cada proyecto. El wrapper descarga la versión de nuevo en la siguiente compilación." }
+locations = ["{home}/.gradle/wrapper/dists"]
+examples = ["{home}/.gradle/wrapper/dists/gradle-8.0-bin"]
+counter_examples = ["{home}/.gradle/gradle.properties"]
+
+[[rule]]
+id = "dev.nuget-packages"
+version = 1
+provider = "development"
+os = "any"
+kind = "cache"
+safety = "Review"
+risk = "medium"
+method = "direct_delete"
+confidence = 90
+name = { en = "NuGet packages", es = "Paquetes de NuGet" }
+reason = { en = "Packages of all your .NET projects. A restore downloads them again, but a build without a connection fails until then.", es = "Paquetes de todos tus proyectos .NET. Una restauración los descarga de nuevo, pero una compilación sin conexión falla hasta entonces." }
+locations = ["{home}/.nuget/packages"]
+examples = ["{home}/.nuget/packages/newtonsoft.json"]
+counter_examples = ["{home}/.nuget/NuGet.Config"]
+
+[[rule]]
+id = "dev.pub-cache.windows"
+version = 1
+provider = "development"
+os = "windows"
+kind = "cache"
+safety = "Review"
+risk = "medium"
+method = "direct_delete"
+confidence = 90
+name = { en = "Dart and Flutter packages", es = "Paquetes de Dart y Flutter" }
+reason = { en = "Packages of all your Dart and Flutter projects. Run pub get in each project to download them again.", es = "Paquetes de todos tus proyectos de Dart y Flutter. Ejecuta pub get en cada proyecto para descargarlos de nuevo." }
+locations = ["{local_app_data}/Pub/Cache/hosted"]
+examples = ["{local_app_data}/Pub/Cache/hosted/pub.dev"]
+counter_examples = ["{local_app_data}/Pub/Cache/bin", "{local_app_data}/Pub/Cache/global_packages"]
+
+[[rule]]
+id = "dev.test-browsers.windows"
+version = 1
+provider = "development"
+os = "windows"
+kind = "cache"
+safety = "Review"
+risk = "medium"
+method = "direct_delete"
+confidence = 90
+name = { en = "Test browsers", es = "Navegadores de pruebas" }
+reason = { en = "Browsers that Playwright and Puppeteer downloaded for tests. Install them again with the tool, for example npx playwright install.", es = "Navegadores que Playwright y Puppeteer descargaron para pruebas. Instálalos de nuevo con la herramienta, por ejemplo npx playwright install." }
+locations = ["{local_app_data}/ms-playwright", "{home}/.cache/puppeteer"]
+examples = ["{local_app_data}/ms-playwright/chromium-1217"]
+counter_examples = ["{home}/.cache/other"]
+
+[[rule]]
+id = "dev.huggingface-cache"
+version = 1
+provider = "development"
+os = "any"
+kind = "cache"
+safety = "Review"
+risk = "medium"
+method = "direct_delete"
+confidence = 90
+name = { en = "Hugging Face models", es = "Modelos de Hugging Face" }
+reason = { en = "Models and data sets that Python programs downloaded. A program downloads them again, but they can be large or no longer be available.", es = "Modelos y conjuntos de datos que descargaron programas de Python. Un programa los descarga de nuevo, pero pueden ser grandes o ya no estar disponibles." }
+locations = ["{home}/.cache/huggingface/hub"]
+examples = ["{home}/.cache/huggingface/hub/models--a--b"]
+counter_examples = ["{home}/.cache/huggingface/token"]

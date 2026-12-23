@@ -57,7 +57,7 @@ fn delete_empties_the_folder_and_keeps_it() {
     let t = Tmp::new("del");
     let c = t.0.join("cache");
     fill(&c);
-    let out = delete_contents(&c).unwrap();
+    let out = delete_contents(&c, None).unwrap();
     assert_eq!((out.files, out.failed), (3, 0), "{:?}", out.errors);
     assert!(out.bytes >= 600);
     assert!(c.is_dir() && fs::read_dir(&c).unwrap().next().is_none());
@@ -78,11 +78,11 @@ fn links_are_removed_or_moved_but_never_followed() {
         }
         if quarantine {
             let op = t.0.join("q-op");
-            let out = quarantine_contents(&c, &op, &manifest(&c)).unwrap();
+            let out = quarantine_contents(&c, None, &op, &manifest(&c)).unwrap();
             assert_eq!((out.files, out.failed), (0, 0));
             assert!(fs::symlink_metadata(op.join(PAYLOAD).join("trap")).is_ok());
         } else {
-            let out = delete_contents(&c).unwrap();
+            let out = delete_contents(&c, None).unwrap();
             assert_eq!(out.failed, 0, "{:?}", out.errors);
         }
         assert!(fs::read_dir(&c).unwrap().next().is_none());
@@ -97,12 +97,12 @@ fn quarantine_and_restore_give_back_the_same_files() {
     fill(&c);
     let op = t.0.join("q").join("op-7");
     fs::create_dir_all(op.parent().unwrap()).unwrap();
-    let out = quarantine_contents(&c, &op, &manifest(&c)).unwrap();
+    let out = quarantine_contents(&c, None, &op, &manifest(&c)).unwrap();
     assert_eq!((out.files, out.failed), (3, 0));
     assert!(fs::read_dir(&c).unwrap().next().is_none());
     assert_eq!(read_manifest(&op).unwrap(), manifest(&c));
     // A second operation cannot reuse the folder.
-    assert!(quarantine_contents(&c, &op, &manifest(&c)).is_err());
+    assert!(quarantine_contents(&c, None, &op, &manifest(&c)).is_err());
 
     let back = restore(&op, &c).unwrap();
     assert_eq!((back.files, back.failed), (3, 0));
@@ -116,7 +116,7 @@ fn restore_keeps_items_that_exist_again() {
     let c = t.0.join("cache");
     fill(&c);
     let op = t.0.join("op");
-    quarantine_contents(&c, &op, &manifest(&c)).unwrap();
+    quarantine_contents(&c, None, &op, &manifest(&c)).unwrap();
     // The application made a new a.bin and a new sub/ meanwhile.
     fs::write(c.join("a.bin"), b"new").unwrap();
     fs::create_dir(c.join("sub")).unwrap();
@@ -126,8 +126,13 @@ fn restore_keeps_items_that_exist_again() {
     assert_eq!(fs::read(c.join("a.bin")).unwrap(), b"new");
     assert!(op.join(PAYLOAD).join("a.bin").exists());
     // Purge removes what is left: a.bin and the manifest.
-    let p = purge(&op).unwrap();
+    let done = Progress::default();
+    let p = purge(&op, &done).unwrap();
     assert_eq!((p.files, p.failed), (2, 0));
+    assert_eq!(
+        (done.files.into_inner(), done.bytes.into_inner()),
+        (2, p.bytes)
+    );
     assert!(!op.exists());
 }
 
@@ -145,12 +150,12 @@ fn items_in_use_stay_and_are_reported() {
         .open(c.join("sub/b.bin"))
         .unwrap();
     let op = t.0.join("op");
-    let out = quarantine_contents(&c, &op, &manifest(&c)).unwrap();
+    let out = quarantine_contents(&c, None, &op, &manifest(&c)).unwrap();
     // sub/ cannot move as a whole, so its other items move one by one.
     assert_eq!((out.files, out.failed), (2, 1), "{:?}", out.errors);
     assert!(c.join("sub/b.bin").exists());
     assert!(op.join(PAYLOAD).join("sub/deep/c.bin").exists());
-    let del = delete_contents(&c).unwrap();
+    let del = delete_contents(&c, None).unwrap();
     assert_eq!((del.files, del.failed), (0, 1));
 }
 
@@ -161,4 +166,79 @@ fn size_counts_files_below() {
     let s = size_of(&t.0);
     assert_eq!((s.files, s.logical), (3, 600));
     assert!(s.allocated >= s.logical);
+}
+
+/// Many folders at many levels: more than the workers can hold at once.
+#[test]
+fn a_deep_tree_goes_completely() {
+    let t = Tmp::new("many");
+    for a in 0..30 {
+        let d = t.0.join(format!("tree/{a}/x/y/z"));
+        fs::create_dir_all(&d).unwrap();
+        for f in 0..5 {
+            fs::write(d.join(f.to_string()), b"1").unwrap();
+            fs::write(t.0.join(format!("tree/{a}/{f}")), b"1").unwrap();
+        }
+    }
+    let out = delete_item(&t.0.join("tree"), None).unwrap();
+    assert_eq!((out.files, out.failed), (300, 0), "{:?}", out.errors);
+    assert!(!t.0.join("tree").exists());
+}
+
+/// The fault that a check by path cannot see: another item takes the path after the check.
+#[test]
+fn an_item_that_is_not_the_checked_one_is_refused() {
+    let t = Tmp::new("other");
+    let id = |p: &Path| NativePlatform.file_identity(p).ok();
+    let c = t.0.join("cache");
+    fill(&c);
+    let seen = id(&c);
+    fs::rename(&c, t.0.join("checked")).unwrap();
+    fs::create_dir(&c).unwrap();
+    fs::write(c.join("thesis.docx"), b"keep").unwrap();
+    assert!(delete_contents(&c, seen).is_err());
+    assert!(delete_item(&c, seen).is_err());
+    assert!(quarantine_contents(&c, seen, &t.0.join("op1"), &manifest(&c)).is_err());
+    let out = quarantine_item(&c, seen, &t.0.join("op2"), &manifest(&c)).unwrap();
+    assert_eq!((out.files, out.failed), (0, 1));
+    assert_eq!(fs::read(c.join("thesis.docx")).unwrap(), b"keep");
+    // The real one passes.
+    let out = delete_item(&t.0.join("checked"), seen).unwrap();
+    assert_eq!((out.files, out.failed), (3, 0));
+}
+
+#[test]
+fn the_fingerprint_sees_a_change_in_quarantine() {
+    let t = Tmp::new("print");
+    let c = t.0.join("cache");
+    fill(&c);
+    let op = t.0.join("op");
+    quarantine_contents(&c, None, &op, &manifest(&c)).unwrap();
+    let a = fingerprint(&op);
+    assert_eq!(a, fingerprint(&op));
+    fs::write(op.join(PAYLOAD).join("a.bin"), b"short").unwrap();
+    let b = fingerprint(&op);
+    assert_ne!(a, b);
+    fs::remove_file(op.join(PAYLOAD).join("a.bin")).unwrap();
+    assert_ne!(b, fingerprint(&op));
+}
+
+/// A folder without the right to delete: its items stay, and the rest goes.
+#[cfg(unix)]
+#[test]
+fn items_without_permission_stay_and_are_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Tmp::new("perm");
+    let c = t.0.join("cache");
+    fs::create_dir_all(c.join("sub")).unwrap();
+    fs::write(c.join("a"), b"1").unwrap();
+    fs::write(c.join("sub/b"), b"1").unwrap();
+    fs::set_permissions(c.join("sub"), fs::Permissions::from_mode(0o500)).unwrap();
+    let out = delete_contents(&c, None).unwrap();
+    let stays = c.join("sub/b").exists();
+    fs::set_permissions(c.join("sub"), fs::Permissions::from_mode(0o700)).unwrap();
+    // Root can delete everything.
+    if stays {
+        assert_eq!((out.files, out.failed), (1, 1), "{:?}", out.errors);
+    }
 }

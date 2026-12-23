@@ -1,128 +1,125 @@
-import { ask } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useState } from "react";
-import { fmtBytes, fmtNum } from "../i18n";
-import { ipc, OperationRow } from "../ipc";
+import { useEffect, useState } from "react";
+import { ItemError, ipc, OperationRow } from "../ipc";
 import { useStore, useT } from "../store";
-import { plain } from "./Analyzer";
+import { Badge, Empty, Head, plain, Tone, useFormat, when } from "../ui";
 
-/** SQLite stores UTC as "YYYY-MM-DD HH:MM:SS": show it in local time. */
-const when = (s: string, lang: string) => new Date(`${s.replace(" ", "T")}Z`).toLocaleString(lang);
+type State = "Quarantined" | "Purged" | "Restored" | "Done" | "Partial" | "Rejected" | "Failed" | "Interrupted";
+const TONE: Record<State, Tone> = { Quarantined: "info", Purged: "ok", Restored: "ok", Done: "ok", Partial: "warn", Rejected: "off", Failed: "bad", Interrupted: "warn" };
 
-/** Cleanup log from the database, with restore and purge for quarantines. */
+const stateOf = (r: OperationRow): State =>
+  r.restored_at
+    ? "Restored"
+    : r.purged_at
+      ? "Purged"
+      : r.status === "Interrupted"
+        ? "Interrupted"
+        : r.status === "Rejected"
+          ? "Rejected"
+          : r.status === "Failed"
+            ? "Failed"
+            : r.status === "PartiallyCompleted"
+              ? "Partial"
+              : r.quarantine
+                ? "Quarantined"
+                : "Done";
+
+/** The log of every operation: what, when, by whom, with which rule and with what result. */
 export function History() {
   const { t, lang } = useT();
+  const { b, n } = useFormat();
   const h = t.history;
-  const c = t.clean;
-  const cleanResult = useStore((s) => s.cleanResult);
-  const [rows, setRows] = useState<OperationRow[]>([]);
-  const [msg, setMsg] = useState("");
-  const [busy, setBusy] = useState<number | null>(null);
-  const load = useCallback(() => {
-    ipc.history().then(setRows, (e) => setMsg(String(e)));
-  }, []);
-  useEffect(load, [load, cleanResult]);
+  const { rev, purged, go } = useStore();
+  const [rows, setRows] = useState<OperationRow[] | null>(null);
+  const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+  const [state, setState] = useState<State | "">("");
+  useEffect(() => {
+    ipc.history().then(setRows, (e) => setError(String(e)));
+  }, [rev, purged]);
 
-  const b = (n: number) => fmtBytes(n, lang);
-  const n = (x: number) => fmtNum(x, lang);
-  const act = async (id: number, f: () => Promise<string>) => {
-    setBusy(id);
-    try {
-      setMsg(await f());
-    } catch (e) {
-      setMsg(String(e));
-    }
-    setBusy(null);
-    load();
-    useStore.getState().refreshInfo();
-  };
-  const restore = (id: number) =>
-    act(id, async () => {
-      const o = await ipc.restore(id);
-      return o.failed ? `${h.restored(n(o.files))} ${h.restoredKept(n(o.failed))}` : h.restored(n(o.files));
-    });
-  const purge = async (id: number) => {
-    if (!(await ask(h.purgeAsk, { kind: "warning" }))) return;
-    act(id, async () => {
-      await ipc.purge(id);
-      return h.purged;
-    });
-  };
-
-  const live = rows.filter((r) => r.quarantine && !r.restored_at && !r.purged_at);
-  const purgeAll = async () => {
-    if (!(await ask(h.purgeAllAsk, { kind: "warning" }))) return;
-    act(-1, async () => {
-      for (const r of live) await ipc.purge(r.id);
-      return h.purged;
-    });
-  };
+  const text = search.trim().toLowerCase();
+  const list = (rows ?? []).filter((r) => (!state || stateOf(r) === state) && (!text || `${plain(r.target)} ${r.rule}`.toLowerCase().includes(text)));
+  const states = [...new Set((rows ?? []).map(stateOf))];
 
   return (
     <>
-      <h2>{h.title}</h2>
-      <p className="muted">{h.hint}</p>
-      {live.length > 0 && (
-        <p>
-          <strong>{b(live.reduce((a, r) => a + r.bytes, 0))}</strong> · {n(live.length)}{" "}
-          <button disabled={busy !== null} onClick={purgeAll}>
-            {h.purgeAll}
-          </button>
-        </p>
+      <Head title={h.title} hint={h.hint}>
+        <button onClick={() => go("quarantine")}>{t.dashboard.toQuarantine}</button>
+      </Head>
+      {error && <p className="warn">{error}</p>}
+      {rows?.length === 0 && (
+        <Empty title={h.empty}>
+          <p>{h.emptyHint}</p>
+          <button onClick={() => go("cleanup")}>{t.dashboard.toCleanup}</button>
+        </Empty>
       )}
-      {msg && <p>{msg}</p>}
-      {rows.length === 0 ? (
-        <div className="empty">{h.empty}</div>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th style={{ width: 140 }}>{h.date}</th>
-                <th>{h.location}</th>
-                <th style={{ width: 110 }}>{h.method}</th>
-                <th style={{ width: 150 }}>{h.status}</th>
-                <th className="num" style={{ width: 90 }}>
-                  {h.size}
-                </th>
-                <th className="num" style={{ width: 70 }}>
-                  {h.failedCol}
-                </th>
-                <th style={{ width: 150 }} />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => {
-                const live = r.quarantine && !r.restored_at && !r.purged_at;
-                return (
-                  <tr key={r.id} title={`${r.rule} v${r.rule_version}${r.reason ? ` · ${r.reason}` : ""}`}>
-                    <td>{when(r.started_at, lang)}</td>
-                    <td title={plain(r.target)}>{plain(r.target)}</td>
-                    <td>{h.method_[r.method] ?? r.method}</td>
-                    <td>
-                      {c.status[r.status] ?? r.status}
-                      {r.reason && r.status === "Rejected" && <div className="muted rel">{c.deny[r.reason] ?? r.reason}</div>}
-                      {r.purged_at && <div className="muted rel">{h.purged}</div>}
-                    </td>
-                    <td className="num">{b(r.bytes)}</td>
-                    <td className="num">{n(r.failed)}</td>
-                    <td>
-                      {live && (
-                        <>
-                          <button disabled={busy !== null} onClick={() => restore(r.id)}>
-                            {h.restore}
-                          </button>{" "}
-                          <button disabled={busy !== null} onClick={() => purge(r.id)}>
-                            {h.purge}
-                          </button>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+      {!!rows?.length && (
+        <>
+          <div className="filters">
+            <input type="search" placeholder={h.search} aria-label={h.search} value={search} onChange={(e) => setSearch(e.target.value)} />
+            <select value={state} aria-label={h.status} onChange={(e) => setState(e.target.value as State | "")}>
+              <option value="">{h.anyState}</option>
+              {states.map((s) => (
+                <option key={s} value={s}>
+                  {h.state[s]}
+                </option>
+              ))}
+            </select>
+            <span className="muted">{h.shown(n(list.length), n(rows.length))}</span>
+          </div>
+          {list.map((r) => {
+            const s = stateOf(r);
+            const errors: ItemError[] = r.errors ? JSON.parse(r.errors) : [];
+            return (
+              <details className="finding" key={r.id}>
+                <summary>
+                  <Badge tone={TONE[s]}>{h.state[s]}</Badge>
+                  <span className="path">{plain(r.target)}</span>
+                  <span className="size">{r.status === "Rejected" ? "" : b(r.bytes)}</span>
+                  <span className="muted">{when(r.started_at, lang)}</span>
+                </summary>
+                {r.reason && <p className="warn">{t.clean.deny[r.reason] ?? r.reason}</p>}
+                <dl className="meta">
+                  <dt>{h.who}</dt>
+                  <dd>{h.actor[r.actor] ?? r.actor}</dd>
+                  <dt>{h.method}</dt>
+                  <dd>{h.method_[r.method] ?? r.method}</dd>
+                  <dt>{h.rule}</dt>
+                  <dd>
+                    {r.rule} v{r.rule_version}
+                  </dd>
+                  <dt>{t.recs.filesLabel}</dt>
+                  <dd>{n(r.files)}</dd>
+                  {r.restored_at && (
+                    <>
+                      <dt>{h.state.Restored}</dt>
+                      <dd>{when(r.restored_at, lang)}</dd>
+                    </>
+                  )}
+                  {r.purged_at && (
+                    <>
+                      <dt>{h.state.Purged}</dt>
+                      <dd>{when(r.purged_at, lang)}</dd>
+                    </>
+                  )}
+                </dl>
+                {r.failed > 0 && (
+                  <>
+                    <h4>{t.clean.failed(n(r.failed))}</h4>
+                    <ul>
+                      {errors.slice(0, 20).map((e, i) => (
+                        <li key={i}>
+                          {plain(e.path)} <span className="muted">{e.message}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </details>
+            );
+          })}
+          {list.length === 0 && <Empty title={h.noMatch} />}
+        </>
       )}
     </>
   );

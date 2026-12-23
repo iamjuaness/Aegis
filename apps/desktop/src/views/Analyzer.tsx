@@ -1,26 +1,12 @@
-import { ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { KeyboardEvent, ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fmtBytes, fmtNum } from "../i18n";
 import { CATEGORIES, Category, Details, ipc, Metric, Page, Row, SortKey, Stats, TreemapNode } from "../ipc";
 import { useStore, useT } from "../store";
 import { Rect, squarify } from "../treemap";
+import { catColor, catInk, plain } from "../ui";
 
 type Tab = "treemap" | "files" | "types";
 const PAGE = 100;
-
-// Windows canonical paths start with \\?\. Do not show this prefix to the user.
-export const plain = (p: string) => p.replace(/^\\\\\?\\/, "");
-
-const COLORS: Record<Category, string> = {
-  images: "#4e79a7",
-  video: "#e15759",
-  audio: "#b07aa1",
-  documents: "#59a14f",
-  archives: "#edc948",
-  code: "#76b7b2",
-  executables: "#f28e2b",
-  system: "#9c755f",
-  other: "#bab0ac",
-};
 
 const useFmt = (metric: Metric) => {
   const { lang } = useT();
@@ -28,7 +14,7 @@ const useFmt = (metric: Metric) => {
 };
 
 /** Storage analyzer for the last scan. Every view asks the backend for one level or one page. */
-export function Analyzer({ root, partial, cleanup }: { root: Row; partial: boolean; cleanup?: ReactElement }) {
+export function Analyzer({ root, partial }: { root: Row; partial: boolean }) {
   const { t } = useT();
   const a = t.analyzer;
   const [node, setNode] = useState(root.id);
@@ -66,7 +52,7 @@ export function Analyzer({ root, partial, cleanup }: { root: Row; partial: boole
     <div className="analyzer">
       {partial && <p className="warn">{a.partial}</p>}
       <div className="toolbar">
-        <div className="crumbs">
+        <div className="crumbs" role="navigation" aria-label={a.path}>
           {crumbs.map(([id, name], i) => (
             <span key={id}>
               {i > 0 && " › "}
@@ -76,14 +62,14 @@ export function Analyzer({ root, partial, cleanup }: { root: Row; partial: boole
             </span>
           ))}
         </div>
-        <div className="tabs">
+        <div className="tabs" role="group">
           {(["treemap", "files", "types"] as Tab[]).map((x) => (
-            <button key={x} className={x === tab ? "active" : ""} onClick={() => setTab(x)}>
+            <button key={x} className={x === tab ? "active" : ""} aria-pressed={x === tab} onClick={() => setTab(x)}>
               {a[x]}
             </button>
           ))}
         </div>
-        <select value={metric} onChange={(e) => setMetric(e.target.value as Metric)}>
+        <select value={metric} aria-label={a.metricLabel} onChange={(e) => setMetric(e.target.value as Metric)}>
           {(["allocated", "logical", "count"] as Metric[]).map((m) => (
             <option key={m} value={m}>
               {a.metric[m]}
@@ -91,14 +77,14 @@ export function Analyzer({ root, partial, cleanup }: { root: Row; partial: boole
           ))}
         </select>
       </div>
-      <div className={`panes ${cleanup ? "with-side" : ""}`} key={rev}>
+      <div className="panes" key={rev}>
         <aside className="tree">
           <h4>{a.folders}</h4>
           <Folder row={root} current={node} path={crumbs.map((c) => c[0])} go={go} />
         </aside>
         <section className="center">
           <div className="stage">
-          {tab === "treemap" && <Treemap node={node} metric={metric} go={go} select={setSelected} />}
+          {tab === "treemap" && <Treemap node={node} up={crumbs[crumbs.length - 2]?.[0]} metric={metric} go={go} select={setSelected} />}
           {tab === "files" && (
             <Files node={node} metric={metric} exts={exts} setExts={setExts} go={go} select={setSelected} selected={selected} />
           )}
@@ -106,7 +92,6 @@ export function Analyzer({ root, partial, cleanup }: { root: Row; partial: boole
           </div>
           <StatusBar id={selected ?? node} rootSize={root.allocated} go={go} />
         </section>
-        {cleanup && <aside className="side">{cleanup}</aside>}
       </div>
     </div>
   );
@@ -123,14 +108,15 @@ function Folder({ row, current, path, go }: { row: Row; current: number; path: n
   useEffect(() => {
     if (open && !kids) ipc.tree({ node: row.id, dirs_only: true, limit: 200 }).then((p) => setKids(p.rows));
   }, [open, kids, row.id]);
+  const { t } = useT();
   const hasDirs = row.dirs > 0;
   return (
     <div className="folder">
       <div className={row.id === current ? "item active" : "item"}>
-        <button className="twisty" disabled={!hasDirs} onClick={() => setOpen(!open)} aria-label={open ? "collapse" : "expand"}>
+        <button className="twisty" disabled={!hasDirs} onClick={() => setOpen(!open)} aria-expanded={hasDirs ? open : undefined} aria-label={t.analyzer.expand(plain(row.name))}>
           {hasDirs ? (open ? "▾" : "▸") : ""}
         </button>
-        <button className="link" onClick={() => go(row.id)} title={plain(row.name)}>
+        <button className="link" aria-current={row.id === current || undefined} onClick={() => go(row.id)} title={plain(row.name)}>
           {plain(row.name)}
         </button>
       </div>
@@ -145,9 +131,12 @@ function Folder({ row, current, path, go }: { row: Row; current: number; path: n
   );
 }
 
-function Treemap({ node, metric, go, select }: { node: number; metric: Metric; go: (id: number) => void; select: (id: number) => void }) {
-  const { t } = useT();
+/** The map is a tree for the keyboard and for a screen reader: one stop with Tab, then the
+ *  arrow keys. Each item tells its name, its size and its part of the folder. */
+function Treemap({ node, up, metric, go, select }: { node: number; up?: number; metric: Metric; go: (id: number) => void; select: (id: number) => void }) {
+  const { t, lang } = useT();
   const fmt = useFmt(metric);
+  const [focus, setFocus] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [data, setData] = useState<TreemapNode | null>(null);
@@ -158,10 +147,49 @@ function Treemap({ node, metric, go, select }: { node: number; metric: Metric; g
     return () => ro.disconnect();
   }, []);
   useEffect(() => {
-    ipc.treemap(node, 3, 30, metric).then(setData);
+    ipc.treemap(node, 3, 30, metric).then((d) => {
+      setData(d);
+      setFocus(0);
+    });
   }, [node, metric]);
+  // The keyboard stays in the map when it opens a folder.
+  const inMap = useRef(false);
+  useEffect(() => {
+    if (inMap.current) ref.current?.querySelector<HTMLElement>(".box")?.focus();
+    inMap.current = false;
+  }, [data]);
+  const open = (id: number) => {
+    inMap.current = !!ref.current?.contains(document.activeElement);
+    go(id);
+  };
+  // Down and Up: the next and the previous item. Right: into a folder. Left: out of it.
+  const key = (e: KeyboardEvent<HTMLDivElement>) => {
+    const at = levels[focus];
+    const find = (from: number, step: number, ok: (l: number) => boolean, stop: (l: number) => boolean) => {
+      for (let i = from; i >= 0 && i < levels.length && !stop(levels[i]); i += step) if (ok(levels[i])) return i;
+      return focus;
+    };
+    const move: Record<string, () => number> = {
+      ArrowDown: () => find(focus + 1, 1, (l) => l === at, (l) => l < at),
+      ArrowUp: () => find(focus - 1, -1, (l) => l === at, (l) => l < at),
+      ArrowRight: () => (levels[focus + 1] > at ? focus + 1 : focus),
+      ArrowLeft: () => find(focus - 1, -1, (l) => l < at, () => false),
+      Home: () => 0,
+      End: () => levels.lastIndexOf(0),
+    };
+    if (e.key === "Backspace" && up !== undefined) open(up);
+    else if (e.key === "Enter") (document.activeElement as HTMLElement).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    else if (move[e.key]) {
+      const i = move[e.key]();
+      setFocus(i);
+      ref.current?.querySelectorAll<HTMLElement>(".box")[i]?.focus();
+    } else return;
+    e.preventDefault();
+  };
 
   const boxes: ReactElement[] = [];
+  /** Depth of each box, in the order of `boxes`. */
+  const levels: number[] = [];
   const HEAD = 16;
   const place = (items: TreemapNode[], r: Rect, level: number) => {
     const rects = squarify(items.map((i) => i.value), r);
@@ -170,6 +198,9 @@ function Treemap({ node, metric, go, select }: { node: number; metric: Metric; g
       if (b.w < 2 || b.h < 2) return;
       const dir = it.kind === "Dir";
       const label = it.id === null ? t.analyzer.other : plain(it.name);
+      const index = boxes.length;
+      const pct = ((it.value / Math.max(1, data!.value)) * 100).toLocaleString(lang, { maximumFractionDigits: 1 }) + " %";
+      levels.push(level);
       boxes.push(
         <div
           key={`${level}-${it.id ?? "o" + k}-${boxes.length}`}
@@ -179,9 +210,19 @@ function Treemap({ node, metric, go, select }: { node: number; metric: Metric; g
             top: b.y,
             width: b.w,
             height: b.h,
-            background: dir || !it.category ? undefined : COLORS[it.category],
+            background: dir || !it.category ? undefined : catColor(it.category),
+            color: dir || !it.category ? undefined : catInk(it.category),
           }}
           title={`${label}\n${fmt(it.value)}`}
+          role="treeitem"
+          aria-level={level + 1}
+          aria-label={t.analyzer.mapItem(label, fmt(it.value), pct)}
+          tabIndex={index === focus ? 0 : -1}
+          onFocus={(e) => {
+            e.stopPropagation();
+            setFocus(index);
+            if (it.id !== null) select(it.id);
+          }}
           onClick={(e) => {
             e.stopPropagation();
             if (it.id === null) return;
@@ -189,7 +230,7 @@ function Treemap({ node, metric, go, select }: { node: number; metric: Metric; g
           }}
           onDoubleClick={(e) => {
             e.stopPropagation();
-            if (it.id !== null && dir) go(it.id);
+            if (it.id !== null && dir) open(it.id);
           }}
         >
           {b.w > 40 && b.h > 14 && <span>{label}</span>}
@@ -203,7 +244,7 @@ function Treemap({ node, metric, go, select }: { node: number; metric: Metric; g
   if (data && size.w) place(data.children, { x: 0, y: 0, w: size.w, h: size.h }, 0);
 
   return (
-    <div className="treemap" ref={ref}>
+    <div className="treemap" ref={ref} role="tree" aria-label={t.analyzer.mapLabel} onKeyDown={key}>
       {data && !data.children.length && <p className="muted">{t.analyzer.empty}</p>}
       {boxes}
     </div>
@@ -225,6 +266,7 @@ function Files(p: {
   const [debounced, setDebounced] = useState("");
   const [category, setCategory] = useState<Category | "">("");
   const [minSize, setMinSize] = useState(0);
+  const [age, setAge] = useState("");
   const [sort, setSort] = useState<SortKey>("allocated");
   const [asc, setAsc] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -242,13 +284,16 @@ function Files(p: {
     .split(/[\s,;]+/)
     .map((x) => x.replace(/^\./, "").toLowerCase())
     .filter(Boolean);
-  const key = JSON.stringify([p.node, debounced, exts, category, minSize, sort, asc]);
+  const key = JSON.stringify([p.node, debounced, exts, category, minSize, age, sort, asc]);
   useEffect(() => setOffset(0), [key]);
   useEffect(() => {
     const id = ++req.current;
     setLoading(true);
+    // "<30": the last 30 days. ">365": not in the last 365 days.
+    const limit = Math.floor(Date.now() / 1000) - Number(age.slice(1)) * 86400;
+    const dates = age[0] === "<" ? { modified_from: limit } : age ? { modified_to: limit } : {};
     ipc
-      .tree({ node: p.node, search: debounced, exts, category: category || null, min_size: minSize, sort, asc, offset, limit: PAGE })
+      .tree({ node: p.node, search: debounced, exts, category: category || null, min_size: minSize, ...dates, sort, asc, offset, limit: PAGE })
       .then((pg) => {
         if (id !== req.current) return;
         setPage(pg);
@@ -266,20 +311,22 @@ function Files(p: {
     }
   };
   const th = (k: SortKey, label: string, cls = "") => (
-    <th onClick={() => by(k)} className={`sortable ${cls}`}>
-      {label}
-      {sort === k ? (asc ? " ▲" : " ▼") : ""}
+    <th className={`sortable ${cls}`} aria-sort={sort === k ? (asc ? "ascending" : "descending") : "none"}>
+      <button className="link" onClick={() => by(k)}>
+        {label}
+        {sort === k ? (asc ? " ▲" : " ▼") : ""}
+      </button>
     </th>
   );
-  const flat = !!(debounced.trim() || exts.length || category || minSize);
+  const flat = !!(debounced.trim() || exts.length || category || minSize || age);
   const n = (x: number) => fmtNum(x, lang);
 
   return (
     <div className="files">
       <div className="filters">
-        <input placeholder={a.search} value={search} onChange={(e) => setSearch(e.target.value)} />
-        <input placeholder={a.exts} value={p.exts} onChange={(e) => p.setExts(e.target.value)} />
-        <select value={category} onChange={(e) => setCategory(e.target.value as Category | "")}>
+        <input type="search" aria-label={a.search} placeholder={a.search} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input aria-label={a.exts} placeholder={a.exts} value={p.exts} onChange={(e) => p.setExts(e.target.value)} />
+        <select value={category} aria-label={a.typeLabel} onChange={(e) => setCategory(e.target.value as Category | "")}>
           <option value="">{a.allCategories}</option>
           {CATEGORIES.map((c) => (
             <option key={c} value={c}>
@@ -287,8 +334,15 @@ function Files(p: {
             </option>
           ))}
         </select>
-        <select value={minSize} onChange={(e) => setMinSize(Number(e.target.value))}>
+        <select value={minSize} aria-label={a.sizeLabel} onChange={(e) => setMinSize(Number(e.target.value))}>
           {Object.entries(a.minSize).map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
+        </select>
+        <select aria-label={a.modified} value={age} onChange={(e) => setAge(e.target.value)}>
+          {a.ages.map(([v, l]) => (
             <option key={v} value={v}>
               {l}
             </option>
@@ -301,12 +355,14 @@ function Files(p: {
               p.setExts("");
               setCategory("");
               setMinSize(0);
+              setAge("");
             }}
           >
             {a.clear}
           </button>
         )}
       </div>
+      {flat && <p className="muted">{a.within}</p>}
       <div ref={wrap} className={loading ? "table-wrap loading" : "table-wrap"}>
         <table>
           <thead>
@@ -315,6 +371,7 @@ function Files(p: {
               {th("allocated", a.onDisk, "num w-num")}
               {th("logical", a.logical, "num w-num")}
               {th("count", a.count, "num w-num")}
+              {th("modified", a.modified, "num w-date")}
               {th("ext", a.type, "w-ext")}
             </tr>
           </thead>
@@ -323,18 +380,27 @@ function Files(p: {
               <tr
                 key={r.id}
                 className={r.id === p.selected ? "sel" : ""}
+                tabIndex={0}
+                aria-selected={r.id === p.selected}
                 onClick={() => p.select(r.id)}
+                onFocus={() => p.select(r.id)}
                 onDoubleClick={() => r.kind === "Dir" && p.go(r.id)}
+                onKeyDown={(e) => e.key === "Enter" && r.kind === "Dir" && p.go(r.id)}
               >
                 <td title={r.rel === null ? r.name : `${r.name}
 ${r.rel}`}>
-                  {r.kind === "Dir" ? "📁 " : r.kind === "Link" ? "🔗 " : ""}
+                  {r.kind !== "File" && (
+                    <span role="img" aria-label={a.kind[r.kind]}>
+                      {r.kind === "Dir" ? "📁 " : "🔗 "}
+                    </span>
+                  )}
                   {r.name}
                   {r.rel !== null && <div className="rel muted">{r.rel || "."}</div>}
                 </td>
                 <td className="num">{fmtBytes(r.allocated, lang)}</td>
                 <td className="num">{fmtBytes(r.logical, lang)}</td>
                 <td className="num">{r.kind === "Dir" ? n(r.files) : ""}</td>
+                <td className="num">{r.modified ? new Date(r.modified * 1000).toLocaleDateString(lang) : ""}</td>
                 <td>{r.ext ?? ""}</td>
               </tr>
             ))}
@@ -376,10 +442,10 @@ function Types({ node, metric, showExt }: { node: number; metric: Metric; showEx
       <div className="cats">
         {cats.map((c) => (
           <div key={c.category} className="bar">
-            <span className="swatch" style={{ background: COLORS[c.category] }} />
+            <span className="swatch" style={{ background: catColor(c.category) }} />
             <span className="label">{a.category[c.category]}</span>
             <span className="track">
-              <span style={{ width: `${(val(c) / max) * 100}%`, background: COLORS[c.category] }} />
+              <span style={{ width: `${(val(c) / max) * 100}%`, background: catColor(c.category) }} />
             </span>
             <span className="num">{fmt(val(c))}</span>
           </div>
@@ -398,10 +464,16 @@ function Types({ node, metric, showExt }: { node: number; metric: Metric; showEx
           </thead>
           <tbody>
             {exts.map((e) => (
-              <tr key={e.ext} onClick={() => e.ext && showExt(e.ext)} className={e.ext ? "click" : ""}>
+              <tr
+                key={e.ext}
+                className={e.ext ? "click" : ""}
+                tabIndex={e.ext ? 0 : undefined}
+                onClick={() => e.ext && showExt(e.ext)}
+                onKeyDown={(k) => k.key === "Enter" && e.ext && showExt(e.ext)}
+              >
                 <td>{e.ext || a.noExt}</td>
                 <td>
-                  <span className="swatch" style={{ background: COLORS[e.category] }} /> {a.category[e.category]}
+                  <span className="swatch" style={{ background: catColor(e.category) }} /> {a.category[e.category]}
                 </td>
                 <td className="num">{fmtNum(e.files, lang)}</td>
                 <td className="num">{fmtBytes(e.allocated, lang)}</td>

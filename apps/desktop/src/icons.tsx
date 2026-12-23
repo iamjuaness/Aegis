@@ -2,8 +2,10 @@ import type { View } from "./store";
 
 const P: Record<string, string> = {
   dashboard: "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z",
-  scan: "M21 21l-4.3-4.3M10.5 18a7.5 7.5 0 110-15 7.5 7.5 0 010 15z",
-  recommendations: "M12 3l2.5 5.5L20 9.3l-4 4 1 5.7-5-2.8-5 2.8 1-5.7-4-4 5.5-.8z",
+  scan: "M4 14h16v6H4zM4 14l3-10h10l3 10M16.5 17v.01",
+  apps: "M3 5h18v14H3zM3 9.5h18M6 7.2v.01M8.8 7.2v.01M7 13h4v3H7z",
+  cleanup: "M20 4l-6.5 6.5M9.5 9l5.5 5.5M9.5 9C7 9 5 11 3 16l5 5c5-2 7-4 7-6.5M6 13.5l1.5 1.5M10 17.5l-1 1",
+  quarantine: "M3 8h18v12H3zM3 8l2.5-4h13L21 8M9.5 12.5h5",
   tools: "M14.7 6.3a4 4 0 00-5 5L3 18v3h3l6.7-6.7a4 4 0 005-5l-2.4 2.4-2.6-.6-.6-2.6z",
   insights: "M3 20h18M6 16v-5M11 16V6M16 16v-8M21 16v-3",
   history: "M3 12a9 9 0 109-9 9 9 0 00-6.4 2.6L3 8M3 3v5h5M12 7v5l3 2",

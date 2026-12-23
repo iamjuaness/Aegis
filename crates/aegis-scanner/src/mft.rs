@@ -375,7 +375,7 @@ pub(crate) use volume::scan_volume;
 #[cfg(windows)]
 mod volume {
     use super::*;
-    use crate::{Metrics, ScanSummary};
+    use crate::{Metrics, ScanOptions, ScanSummary};
     use std::{
         fs::File,
         io::{self, Read, Seek, SeekFrom},
@@ -553,7 +553,7 @@ mod volume {
     pub(crate) fn scan_volume(
         letter: char,
         root: PathBuf,
-        batch_size: usize,
+        opts: &ScanOptions,
         cancel: &AtomicBool,
         on_batch: &mut impl FnMut(Vec<Entry>),
         on_progress: &mut impl FnMut(&Metrics),
@@ -576,6 +576,7 @@ mod volume {
         'runs: for (lcn, clusters) in runs {
             let (mut at, mut left) = (lcn * cluster, clusters * cluster);
             while left > 0 {
+                opts.wait(cancel);
                 if cancel.load(Relaxed) {
                     break 'runs;
                 }
@@ -601,7 +602,7 @@ mod volume {
             return Err(bad("no names in the MFT"));
         }
         let mut m = Metrics::default();
-        let mut batch = Vec::with_capacity(batch_size);
+        let mut batch = Vec::with_capacity(opts.batch_size);
         let mut last = Instant::now();
         if !cancel.load(Relaxed) {
             mft.entries(root, |e| {
@@ -613,11 +614,11 @@ mod volume {
                 m.logical_bytes += e.logical_size;
                 m.allocated_bytes += e.allocated_size;
                 batch.push(e);
-                if batch.len() >= batch_size {
+                if batch.len() >= opts.batch_size {
                     on_batch(std::mem::take(&mut batch));
                     if last.elapsed() >= Duration::from_millis(200) {
                         last = Instant::now();
-                        crate::stamp(&mut m, start);
+                        opts.stamp(&mut m, start);
                         on_progress(&m);
                     }
                 }
@@ -626,7 +627,7 @@ mod volume {
         if !batch.is_empty() {
             on_batch(batch);
         }
-        crate::stamp(&mut m, start);
+        opts.stamp(&mut m, start);
         on_progress(&m);
         Ok(ScanSummary {
             metrics: m,

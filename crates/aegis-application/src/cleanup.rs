@@ -3,10 +3,15 @@
 //! A cleanup empties the location of a finding and keeps the folder itself. Each operation is
 //! validated when the plan is made (simulation) and again just before it runs. A denial always
 //! wins. The database log is written before any file changes.
-use crate::intelligence::Report;
-use aegis_cleaner::{Manifest, Outcome, Size};
-use aegis_core::{FileIdentity, SafetyClass};
+use crate::{
+    error::{AppError, Result},
+    intelligence::Finding,
+};
+use aegis_cleaner::{Manifest, Outcome, Progress, Size};
+pub use aegis_core::OpStatus;
+use aegis_core::{FileIdentity, Phase, PlanStatus, SafetyClass};
 use aegis_platform::{is_link_like, NativePlatform, Platform};
+use aegis_providers::apps::Programs;
 use aegis_rules::{detect_apps, AppStatus, Catalog, Env, Kind, Matcher, Method, Text};
 use aegis_security::{hard_guard, Candidate, Decision, DenyReason, Policy};
 use aegis_storage::{OperationEnd, OperationRow, Storage};
@@ -54,21 +59,23 @@ pub struct Context {
     pub quarantine: PathBuf,
     /// Folders that a cleanup must never touch (the data of Aegis).
     pub keep: Vec<PathBuf>,
+    /// The programs on this computer. Empty: no folder counts as left over.
+    pub programs: Programs,
 }
 
 impl Context {
-    pub fn native(cat: &Catalog, roots: Vec<PathBuf>) -> Result<Context, String> {
+    pub fn native(cat: &Catalog, roots: Vec<PathBuf>) -> Result<Context> {
         let env = crate::intelligence::native_env();
         // Spec 4.6: a local folder (not roaming), below the user's data.
         let base = env
             .dirs
             .get("local_app_data")
             .or_else(|| env.dirs.get("data"))
-            .ok_or("no local data folder")?
+            .ok_or_else(|| AppError::Internal("no local data folder".into()))?
             .join("Aegis");
         let q = base.join("Quarantine");
-        std::fs::create_dir_all(&q).map_err(|e| e.to_string())?;
-        let q = std::fs::canonicalize(&q).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&q)?;
+        let q = std::fs::canonicalize(&q)?;
         let mut keep = vec![base];
         keep.extend(NativePlatform.user_data_dir().ok());
         let apps = detect_apps(
@@ -83,6 +90,7 @@ impl Context {
             roots,
             quarantine: q,
             keep,
+            programs: Programs::native(),
         })
     }
 }
@@ -95,13 +103,15 @@ pub struct PlannedOp {
     pub rule_version: u32,
     pub name: Text,
     pub safety: SafetyClass,
-    /// How this operation cleans: the plan method, or `Command` when the rule has a command
-    /// and its tool is on this machine.
+    /// How this operation cleans: the plan method, `Command` when the rule has a command and
+    /// its tool is on this machine, or `Quarantine` when the rule does not allow a deletion.
     pub method: CleanMethod,
     /// The command of the tool, for `Command`. Empty for the other methods.
     pub command: Vec<String>,
     /// What is in the location now (simulation). Zero when the operation is denied.
     pub size: Size,
+    /// Bytes that the operation frees. Less than the size when files have other hard links.
+    pub frees: u64,
     /// Set when the operation cannot run. It is not executed.
     pub denied: Option<DenyReason>,
     #[serde(skip)]
@@ -111,16 +121,11 @@ pub struct PlannedOp {
 #[derive(Debug, Clone, Serialize)]
 pub struct Plan {
     pub id: i64,
+    /// Who made the plan, for the log: `user` or `schedule`.
+    #[serde(skip)]
+    pub actor: &'static str,
     pub method: CleanMethod,
     pub ops: Vec<PlannedOp>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum OpStatus {
-    Completed,
-    PartiallyCompleted,
-    Failed,
-    Rejected,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -139,19 +144,19 @@ pub struct OpResult {
     pub remaining: Size,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct PlanResult {
     pub plan: i64,
-    pub status: String,
+    pub status: PlanStatus,
     pub ops: Vec<OpResult>,
     pub files: u64,
     pub bytes: u64,
     pub failed: u64,
     /// Error that stopped the plan before its first operation.
-    pub error: Option<String>,
+    pub error: Option<AppError>,
 }
 
-fn denied(r: DenyReason) -> Result<FileIdentity, DenyReason> {
+fn denied(r: DenyReason) -> std::result::Result<FileIdentity, DenyReason> {
     Err(r)
 }
 
@@ -164,7 +169,7 @@ pub fn validate(
     rule_version: u32,
     planned: Option<FileIdentity>,
     method: CleanMethod,
-) -> Result<FileIdentity, DenyReason> {
+) -> std::result::Result<FileIdentity, DenyReason> {
     let Some(home) = ctx.env.dirs.get("home") else {
         return denied(DenyReason::OutOfScope);
     };
@@ -186,10 +191,22 @@ pub fn validate(
         _ => return denied(DenyReason::LinkInPath),
     }
     if deep {
-        if method == CleanMethod::Command {
+        let left = rule == crate::leftover::RULE;
+        let data = rule == crate::apps::RULE;
+        // Data of a program can only go to quarantine.
+        if method == CleanMethod::Command || (left || data) && method != CleanMethod::Quarantine {
             return denied(DenyReason::MethodNotAllowed);
         }
-        if let Err(r) = crate::deep::check(&ctx.env, target, rule, rule_version, now_secs()) {
+        let now = now_secs();
+        let r = if left {
+            crate::leftover::check(&ctx.env, &ctx.programs, target, rule_version, now)
+        } else if data {
+            let running = aegis_platform::running_processes();
+            crate::apps::check(&ctx.env, &ctx.programs, &running, target, rule_version)
+        } else {
+            crate::deep::check(&ctx.env, target, rule, rule_version, now)
+        };
+        if let Err(r) = r {
             return denied(r);
         }
     } else {
@@ -203,7 +220,9 @@ pub fn validate(
         if r.id != rule || r.version != rule_version {
             return denied(DenyReason::RuleChanged);
         }
-        if !matches!(r.safety, SafetyClass::Safe | SafetyClass::Conditional) {
+        // A Review rule runs only because the user selected the item by hand: a report never
+        // recommends it and the schedule never runs it.
+        if matches!(r.safety, SafetyClass::Protected | SafetyClass::Forbidden) {
             return denied(DenyReason::NotCleanable);
         }
         let method_ok = match method {
@@ -250,13 +269,12 @@ pub fn validate(
 pub fn plan(
     cat: &Catalog,
     ctx: &Context,
-    report: &Report,
+    findings: &[Finding],
     nodes: &[u32],
     method: CleanMethod,
     id: i64,
 ) -> Plan {
-    let ops = report
-        .findings
+    let ops = findings
         .iter()
         .filter(|f| nodes.contains(&f.node))
         .map(|f| {
@@ -271,12 +289,23 @@ pub fn plan(
                         .is_some_and(|p| aegis_providers::tool::find(p).is_some())
                 })
                 .unwrap_or_default();
-            let method = if command.is_empty() {
+            let mut method = if command.is_empty() {
                 method
             } else {
                 CleanMethod::Command
             };
-            let v = validate(cat, ctx, &f.path, &f.rule, f.rule_version, None, method);
+            let check = |method| validate(cat, ctx, &f.path, &f.rule, f.rule_version, None, method);
+            let mut v = check(method);
+            // One plan can hold both: what cannot be deleted for good goes to quarantine.
+            if method == CleanMethod::Delete && v == Err(DenyReason::MethodNotAllowed) {
+                method = CleanMethod::Quarantine;
+                v = check(method);
+            }
+            let size = if v.is_ok() {
+                aegis_cleaner::size_of(&f.path)
+            } else {
+                Size::default()
+            };
             PlannedOp {
                 node: f.node,
                 target: f.path.clone(),
@@ -286,17 +315,21 @@ pub fn plan(
                 safety: f.safety,
                 method,
                 command,
-                size: if v.is_ok() {
-                    aegis_cleaner::size_of(&f.path)
-                } else {
-                    Size::default()
-                },
+                frees: size
+                    .allocated
+                    .saturating_sub(f.allocated.saturating_sub(f.reclaimable)),
+                size,
                 denied: v.as_ref().err().copied(),
                 identity: v.ok(),
             }
         })
         .collect();
-    Plan { id, method, ops }
+    Plan {
+        id,
+        actor: "user",
+        method,
+        ops,
+    }
 }
 
 fn lock(db: &Mutex<Storage>) -> std::sync::MutexGuard<'_, Storage> {
@@ -326,7 +359,7 @@ pub fn execute(
     plan: &Plan,
     mut on_op: impl FnMut(&OpResult),
 ) -> PlanResult {
-    let _ = lock(db).set_plan_status(plan.id, "Executing", false);
+    let _ = lock(db).set_plan_status(plan.id, PlanStatus::Executing, false);
     let mut results = Vec::new();
     for op in &plan.ops {
         let method = op.method;
@@ -337,6 +370,7 @@ pub fn execute(
             op.rule_version,
             &op.target.to_string_lossy(),
             method.as_str(),
+            plan.actor,
         ) {
             Ok(id) => id,
             // No log, no operation.
@@ -368,11 +402,13 @@ pub fn execute(
         };
         match check {
             Err(r) => res.reason = Some(r),
-            Ok(_) => {
+            Ok(seen) => {
+                // The cleaner refuses the item when it is not the one that passed the checks.
+                let seen = Some(seen);
                 let run = match method {
                     CleanMethod::Command => run_tool(cat, &op.rule, &op.target),
-                    CleanMethod::Delete if deep => Ok(aegis_cleaner::delete_item(&op.target)),
-                    CleanMethod::Delete => aegis_cleaner::delete_contents(&op.target),
+                    CleanMethod::Delete if deep => aegis_cleaner::delete_item(&op.target, seen),
+                    CleanMethod::Delete => aegis_cleaner::delete_contents(&op.target, seen),
                     CleanMethod::Quarantine => {
                         let dir = ctx.quarantine.join(format!("op-{id}"));
                         let _ = lock(db).set_quarantine(id, &dir.to_string_lossy());
@@ -386,15 +422,19 @@ pub fn execute(
                             created: now_secs(),
                         };
                         res.quarantine = Some(dir.clone());
-                        if deep {
-                            aegis_cleaner::quarantine_item(&op.target, &dir, &m)
+                        let r = if deep {
+                            aegis_cleaner::quarantine_item(&op.target, seen, &dir, &m)
                         } else {
-                            aegis_cleaner::quarantine_contents(&op.target, &dir, &m)
-                        }
+                            aegis_cleaner::quarantine_contents(&op.target, seen, &dir, &m)
+                        };
+                        seal(db, id, &dir);
+                        r
                     }
                 };
                 match run {
-                    Ok(o) => {
+                    Ok(mut o) => {
+                        // A file with a name in another place stays on the disk.
+                        o.bytes = o.bytes.saturating_sub(op.size.allocated - op.frees);
                         res.status = if o.failed == 0 {
                             OpStatus::Completed
                         } else if o.files > 0 {
@@ -419,7 +459,7 @@ pub fn execute(
             let _ = db.finish_operation(
                 id,
                 &OperationEnd {
-                    status: &format!("{:?}", res.status),
+                    status: res.status,
                     reason: reason.as_deref(),
                     files: res.outcome.files,
                     bytes: res.outcome.bytes,
@@ -428,6 +468,7 @@ pub fn execute(
                 },
             );
             let _ = db.audit(
+                plan.actor,
                 method.as_str(),
                 &op.target.to_string_lossy(),
                 &format!("{:?} {}", res.status, reason.unwrap_or_default()),
@@ -439,17 +480,17 @@ pub fn execute(
     }
     let done = |s: OpStatus| results.iter().filter(|r| r.status == s).count();
     let status = if done(OpStatus::Completed) == results.len() && !results.is_empty() {
-        "Completed"
+        PlanStatus::Completed
     } else if done(OpStatus::Completed) + done(OpStatus::PartiallyCompleted) > 0 {
         // Spec 6.6: a partial plan is never shown as a full success.
-        "PartiallyCompleted"
+        PlanStatus::PartiallyCompleted
     } else {
-        "Failed"
+        PlanStatus::Failed
     };
     let _ = lock(db).set_plan_status(plan.id, status, true);
     PlanResult {
         plan: plan.id,
-        status: status.into(),
+        status,
         files: results.iter().map(|r| r.outcome.files).sum(),
         bytes: results.iter().map(|r| r.outcome.bytes).sum(),
         failed: results.iter().map(|r| r.outcome.failed).sum(),
@@ -485,36 +526,36 @@ fn run_tool(cat: &Catalog, rule: &str, target: &Path) -> std::io::Result<Outcome
     })
 }
 
+/// Saves the fingerprint of a quarantine, so that a restore can see a later change.
+fn seal(db: &Mutex<Storage>, id: i64, dir: &Path) {
+    let print = aegis_cleaner::fingerprint(dir);
+    let _ = lock(db).set_digest(id, &print);
+}
+
 /// The quarantine folder of a logged operation, after the checks against tampering: it is
 /// a real folder directly in the quarantine and, for a restore, its manifest agrees with the
 /// log. A purge only deletes inside the quarantine, so it does not need the manifest.
-fn quarantined(
-    ctx: &Context,
-    row: &OperationRow,
-    manifest: bool,
-) -> Result<(PathBuf, PathBuf), String> {
+fn quarantined(ctx: &Context, row: &OperationRow, manifest: bool) -> Result<(PathBuf, PathBuf)> {
     if row.restored_at.is_some() || row.purged_at.is_some() {
-        return Err("this quarantine is not on disk any more".into());
+        return Err(AppError::QuarantineGone);
     }
-    let dir = PathBuf::from(
-        row.quarantine
-            .as_deref()
-            .ok_or("not a quarantine operation")?,
-    );
+    let dir = PathBuf::from(row.quarantine.as_deref().ok_or(AppError::QuarantineGone)?);
     if dir.parent() != Some(ctx.quarantine.as_path()) {
-        return Err("the quarantine folder is not in the quarantine of Aegis".into());
+        return Err(AppError::QuarantineInvalid("wrong folder"));
     }
-    let md = std::fs::symlink_metadata(&dir).map_err(|e| e.to_string())?;
+    let md = std::fs::symlink_metadata(&dir)?;
     if is_link_like(&md) || !md.is_dir() {
-        return Err("the quarantine folder is not a real folder".into());
+        return Err(AppError::QuarantineInvalid("not a real folder"));
     }
     let origin = PathBuf::from(&row.target);
     if !manifest {
         return Ok((dir, origin));
     }
-    let m = aegis_cleaner::read_manifest(&dir).map_err(|e| e.to_string())?;
+    let m = aegis_cleaner::read_manifest(&dir)?;
     if m.operation != row.id || !ctx.env.same(&m.origin, &origin) {
-        return Err("the manifest does not agree with the cleanup log".into());
+        return Err(AppError::QuarantineInvalid(
+            "the manifest does not agree with the log",
+        ));
     }
     Ok((dir, origin))
 }
@@ -535,30 +576,51 @@ fn no_link_on_path(env: &Env, p: &Path) -> bool {
 }
 
 /// Moves a quarantine back to its location. Items that exist again stay in quarantine.
-pub fn restore(ctx: &Context, db: &Mutex<Storage>, id: i64) -> Result<Outcome, String> {
+pub fn restore(
+    ctx: &Context,
+    db: &Mutex<Storage>,
+    id: i64,
+    accept_changes: bool,
+) -> Result<Outcome> {
     let row = lock(db)
-        .operation(id)
-        .map_err(|e| e.to_string())?
-        .ok_or("unknown operation")?;
+        .operation(id)?
+        .ok_or(AppError::Unknown("operation"))?;
+    if row.phase == Some(Phase::Purging) {
+        return Err(AppError::PurgeStarted);
+    }
     let (dir, origin) = quarantined(ctx, &row, true)?;
-    let home = ctx.env.dirs.get("home").ok_or("no home folder")?;
+    let home = ctx.env.dirs.get("home").ok_or(AppError::UnsafeOrigin)?;
     if hard_guard(&origin, home, &ctx.keep).is_some() || !no_link_on_path(&ctx.env, &origin) {
-        return Err("the original location is not safe".into());
+        return Err(AppError::UnsafeOrigin);
     }
     // A deep item was moved as a whole: it goes back into its parent folder.
     let dest = if row.rule.starts_with(crate::deep::PREFIX) {
-        origin
-            .parent()
-            .ok_or("the original location has no parent")?
+        origin.parent().ok_or(AppError::UnsafeOrigin)?
     } else {
         &origin
     };
-    let out = aegis_cleaner::restore(&dir, dest).map_err(|e| e.to_string())?;
+    if !accept_changes
+        && row
+            .digest
+            .is_some_and(|d| d != aegis_cleaner::fingerprint(&dir))
+    {
+        let _ = lock(db).audit("user", "restore", &row.target, "changed");
+        return Err(AppError::QuarantineChanged);
+    }
+    lock(db).set_phase(id, Some(Phase::Restoring))?;
+    let run = aegis_cleaner::restore(&dir, dest);
+    if dir.exists() {
+        // Some items stay: the quarantine is complete again with what it holds now.
+        seal(db, id, &dir);
+        let _ = lock(db).set_phase(id, None);
+    }
+    let out = run?;
     let db = lock(db);
     if !dir.exists() {
         let _ = db.mark_restored(id, out.files, out.bytes);
     }
     let _ = db.audit(
+        "user",
         "restore",
         &row.target,
         &format!("files={} failed={}", out.files, out.failed),
@@ -566,19 +628,54 @@ pub fn restore(ctx: &Context, db: &Mutex<Storage>, id: i64) -> Result<Outcome, S
     Ok(out)
 }
 
-/// Deletes a quarantine for good.
-pub fn purge(ctx: &Context, db: &Mutex<Storage>, id: i64) -> Result<Outcome, String> {
+/// The quarantines that Aegis still has, newest first. A purge that did not end shows only
+/// what is left on the disk.
+pub fn quarantines(db: &Mutex<Storage>) -> Result<Vec<OperationRow>> {
+    let mut rows = lock(db).live_quarantines()?;
+    for r in &mut rows {
+        let Some(dir) = r
+            .quarantine
+            .as_deref()
+            .filter(|_| r.phase == Some(Phase::Purging))
+        else {
+            continue;
+        };
+        let s = aegis_cleaner::size_of(&Path::new(dir).join(aegis_cleaner::PAYLOAD));
+        (r.files, r.bytes) = (s.files, s.allocated);
+    }
+    Ok(rows)
+}
+
+/// Deletes a quarantine for good. When it cannot end (an interruption, an item in use), the
+/// next start continues it: the confirmation of the user is still valid.
+pub fn purge(
+    ctx: &Context,
+    db: &Mutex<Storage>,
+    id: i64,
+    actor: &str,
+    progress: &Progress,
+) -> Result<Outcome> {
     let row = lock(db)
-        .operation(id)
-        .map_err(|e| e.to_string())?
-        .ok_or("unknown operation")?;
+        .operation(id)?
+        .ok_or(AppError::Unknown("operation"))?;
     let (dir, _) = quarantined(ctx, &row, false)?;
-    let out = aegis_cleaner::purge(&dir).map_err(|e| e.to_string())?;
+    // No log, no operation.
+    lock(db).set_phase(id, Some(Phase::Purging))?;
+    let out = aegis_cleaner::purge(&dir, progress)?;
+    if let Some(e) = out.errors.first() {
+        crate::logging::error(&format!(
+            "purge {id}: {} items stay, first {}: {}",
+            out.failed,
+            e.path.display(),
+            e.message
+        ));
+    }
     let db = lock(db);
     if !dir.exists() {
         let _ = db.mark_purged(id);
     }
     let _ = db.audit(
+        actor,
         "purge",
         &dir.to_string_lossy(),
         &format!("failed={}", out.failed),
@@ -593,12 +690,15 @@ pub fn recover(db: &Mutex<Storage>) -> usize {
     for r in &rows {
         let q = r.quarantine.as_deref().map(Path::new);
         let held = q.map(|q| aegis_cleaner::size_of(&q.join(aegis_cleaner::PAYLOAD)));
+        if let Some(q) = q {
+            seal(db, r.id, q);
+        }
         let db = lock(db);
         if let Some(s) = held {
             let _ = db.finish_operation(
                 r.id,
                 &OperationEnd {
-                    status: "Interrupted",
+                    status: OpStatus::Interrupted,
                     reason: Some("the cleanup stopped before the end"),
                     files: s.files,
                     bytes: s.allocated,
@@ -607,15 +707,55 @@ pub fn recover(db: &Mutex<Storage>) -> usize {
                 },
             );
         }
-        let _ = db.audit("recover", &r.target, "Interrupted");
+        let _ = db.audit(&r.actor, "recover", &r.target, "Interrupted");
     }
     rows.len()
+}
+
+/// At start: ends the purges and the restores that an interruption stopped. A purge goes on. A
+/// restore does not: the user decides again, with what the quarantine holds now.
+/// The result is the number of changes that ended. A purge that cannot end stays for the next
+/// start: Windows can refuse an item until it restarts.
+pub fn resume(ctx: &Context, db: &Mutex<Storage>) -> usize {
+    let rows = lock(db).unfinished_quarantines().unwrap_or_default();
+    let mut ended = 0;
+    for r in &rows {
+        let Some(dir) = r.quarantine.as_deref().map(Path::new) else {
+            continue;
+        };
+        let gone =
+            std::fs::symlink_metadata(dir).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let purging = r.phase == Some(Phase::Purging);
+        // The work ended, but not its last line in the log.
+        if gone && purging {
+            let _ = lock(db).mark_purged(r.id);
+        } else if gone {
+            let _ = lock(db).mark_restored(r.id, r.files, r.bytes);
+        } else if purging {
+            if let Err(e) = purge(ctx, db, r.id, &r.actor, &Progress::default()) {
+                crate::logging::error(&format!("purge {}: {e}", r.id));
+            }
+        } else {
+            seal(db, r.id, dir);
+            let _ = lock(db).set_phase(r.id, None);
+        }
+        let _ = lock(db).audit(
+            &r.actor,
+            "resume",
+            &dir.to_string_lossy(),
+            if purging { "purging" } else { "restoring" },
+        );
+        ended += usize::from(!purging || !dir.exists());
+    }
+    ended
 }
 
 /// Retention policy: purges the quarantines older than `days`.
 pub fn apply_retention(ctx: &Context, db: &Mutex<Storage>, days: u32) -> usize {
     let rows = lock(db).expired_quarantines(days).unwrap_or_default();
-    rows.iter().filter(|r| purge(ctx, db, r.id).is_ok()).count()
+    rows.iter()
+        .filter(|r| purge(ctx, db, r.id, "retention", &Progress::default()).is_ok())
+        .count()
 }
 
 #[cfg(test)]

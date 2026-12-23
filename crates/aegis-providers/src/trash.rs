@@ -42,7 +42,7 @@ pub fn empty_dir(trash: &Path) -> io::Result<Outcome> {
         if aegis_platform::is_link_like(&md) || !md.is_dir() {
             continue;
         }
-        let o = aegis_cleaner::delete_contents(&dir)?;
+        let o = aegis_cleaner::delete_contents(&dir, None)?;
         // Only `files` holds the items of the user; `info` holds small records.
         if *part == "files" {
             total.files += o.files;

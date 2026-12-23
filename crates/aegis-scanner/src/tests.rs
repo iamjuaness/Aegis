@@ -188,3 +188,37 @@ fn ids_are_dense_and_parents_come_first() {
         }
     }
 }
+
+#[test]
+fn a_pause_stops_the_scan_and_does_not_count_as_time() {
+    let d = std::env::temp_dir().join(format!("aegis-pause-{}", std::process::id()));
+    std::fs::create_dir_all(d.join("a")).unwrap();
+    std::fs::write(d.join("a/f"), "x").unwrap();
+    let p = Arc::new(Pause::default());
+    p.set(true);
+    p.set(true);
+    let opts = ScanOptions {
+        pause: Some(p.clone()),
+        ..Default::default()
+    };
+    let t = Instant::now();
+    let s = std::thread::scope(|s| {
+        let h = s.spawn(|| {
+            scan(
+                std::slice::from_ref(&d),
+                &opts,
+                &AtomicBool::new(false),
+                |_| {},
+                |_| {},
+            )
+        });
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(!h.is_finished());
+        p.set(false);
+        h.join().unwrap().unwrap()
+    });
+    assert!(t.elapsed() >= Duration::from_millis(400));
+    assert_eq!(s.metrics.files, 1);
+    assert!(s.metrics.elapsed_ms < 350);
+    std::fs::remove_dir_all(d).unwrap();
+}

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Lang, LANGS } from "../i18n";
 import { Channel, ipc } from "../ipc";
 import { Theme, useStore, useT } from "../store";
+import { Head } from "../ui";
 
 export function Settings() {
   const { info, channel, update, status, theme, setTheme, setChannel, setLang, install } = useStore();
@@ -19,8 +20,8 @@ export function Settings() {
   };
   return (
     <>
-      <h2>{s.title}</h2>
-      <p>{info && s.about(info.version, os, info.model_version)}</p>
+      <Head title={s.title} hint={info ? s.about(info.version, os, info.model_version) : undefined} />
+      <div className="card form">
       <p>
         <label>
           {s.language}{" "}
@@ -66,8 +67,10 @@ export function Settings() {
         </label>
       </p>
       <p>
-        <button onClick={() => ipc.logPath().then((p) => (p ? ipc.reveal(p) : undefined))}>{s.logs}</button>
+        <button onClick={() => ipc.logPath().then((p) => (p ? ipc.reveal(p) : undefined))}>{s.logs}</button>{" "}
+        <button onClick={() => useStore.setState({ help: true })}>{s.keys}</button>
       </p>
+      </div>
       {update && (
         <p>
           {s.newVersion(update.version)} <button onClick={install}>{s.install}</button>
