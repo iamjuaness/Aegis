@@ -9,7 +9,7 @@ use std::{
 };
 
 /// Version of the built-in catalog. Increase it when a rule file changes.
-pub const CATALOG_VERSION: u32 = 2;
+pub const CATALOG_VERSION: u32 = 3;
 
 const FILES: &[(&str, &str)] = &[
     (
@@ -360,6 +360,11 @@ impl Env {
         self.comps(a) == self.comps(b)
     }
 
+    /// Same name of a file or a folder for this os.
+    pub fn same_name(&self, a: &str, b: &str) -> bool {
+        a == b || self.fold() && a.to_lowercase() == b.to_lowercase()
+    }
+
     /// Locations of the protected rules for this os.
     pub fn protected_paths(&self, cat: &Catalog) -> Vec<PathBuf> {
         cat.rules
@@ -370,7 +375,7 @@ impl Env {
     }
 
     /// Path components as comparable strings. `\\?\C:` and `C:` give the same result.
-    fn comps(&self, p: &Path) -> Vec<String> {
+    pub fn comps(&self, p: &Path) -> Vec<String> {
         let fold = self.fold();
         p.components()
             .filter_map(|c| {

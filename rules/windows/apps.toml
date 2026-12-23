@@ -233,7 +233,7 @@ examples = ["{local_app_data}/CrashDumps/app.exe.123.dmp"]
 
 [[rule]]
 id = "win.app.shader-cache"
-version = 1
+version = 2
 provider = "application"
 os = "windows"
 kind = "cache"
@@ -243,7 +243,7 @@ method = "direct_delete"
 confidence = 90
 name = { en = "Graphics shader cache", es = "Caché de sombreadores gráficos" }
 reason = { en = "Compiled shaders of DirectX and of the graphics driver. Games create them again; the first start can be slower.", es = "Sombreadores compilados de DirectX y del controlador gráfico. Los juegos los crean de nuevo; el primer inicio puede ser más lento." }
-locations = ["{local_app_data}/D3DSCache", "{local_app_data}/NVIDIA/DXCache", "{local_app_data}/NVIDIA/GLCache", "{local_app_data}/AMD/DxCache"]
+locations = ["{local_app_data}/D3DSCache", "{local_app_data}/NVIDIA/DXCache", "{local_app_data}/NVIDIA/GLCache", "{local_app_data}/AMD/DxCache", "{local_app_data}/AMD/DxcCache", "{local_app_data}/AMD/VkCache", "{home}/AppData/LocalLow/NVIDIA/PerDriverVersion/DXCache", "{home}/AppData/LocalLow/Intel/ShaderCache"]
 examples = ["{local_app_data}/D3DSCache/abc"]
 counter_examples = ["{local_app_data}/NVIDIA/Other"]
 
@@ -555,3 +555,35 @@ name = { en = "Docker Desktop data (not installed)", es = "Datos de Docker Deskt
 reason = { en = "Docker Desktop is not installed and is not running, but its data folder is still here. It can hold settings, accounts or downloads: check it before you remove it.", es = "Docker Desktop no está instalado ni en ejecución, pero su carpeta de datos sigue aquí. Puede contener ajustes, cuentas o descargas: revísala antes de quitarla." }
 locations = ["{local_app_data}/Docker", "{app_data}/Docker", "{app_data}/Docker Desktop"]
 examples = ["{local_app_data}/Docker"]
+
+[[rule]]
+id = "win.app.store-temp"
+version = 1
+provider = "application"
+os = "windows"
+kind = "temporary"
+safety = "Conditional"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+name = { en = "Temporary files of Store apps", es = "Archivos temporales de apps de la Store" }
+reason = { en = "Temporary files and web cache of apps from the Microsoft Store. Windows also removes them when space is low. Close the apps first.", es = "Archivos temporales y caché web de apps de Microsoft Store. Windows también los elimina cuando falta espacio. Cierra las apps antes." }
+locations = ["{local_app_data}/Packages/*/TempState", "{local_app_data}/Packages/*/AC/Temp", "{local_app_data}/Packages/*/AC/INetCache"]
+examples = ["{local_app_data}/Packages/a.b_c/TempState", "{local_app_data}/Packages/a.b_c/AC/INetCache"]
+counter_examples = ["{local_app_data}/Packages/a.b_c/LocalState", "{local_app_data}/Packages/a.b_c/RoamingState"]
+
+[[rule]]
+id = "win.app.update-installers"
+version = 1
+provider = "application"
+os = "windows"
+kind = "cache"
+safety = "Conditional"
+risk = "low"
+method = "direct_delete"
+confidence = 90
+name = { en = "Downloaded update installers", es = "Instaladores de actualización descargados" }
+reason = { en = "Installers that Ollama, PowerToys and Roblox downloaded to update themselves. The application downloads them again if it needs them. Close the application first.", es = "Instaladores que Ollama, PowerToys y Roblox descargaron para actualizarse. La aplicación los descarga de nuevo si los necesita. Cierra la aplicación antes." }
+locations = ["{local_app_data}/Ollama/updates", "{local_app_data}/Ollama/updates_v2", "{local_app_data}/Microsoft/PowerToys/Updates", "{local_app_data}/Roblox/Downloads"]
+examples = ["{local_app_data}/Ollama/updates_v2/abc", "{local_app_data}/Roblox/Downloads/roblox-player"]
+counter_examples = ["{local_app_data}/Ollama/app.log", "{local_app_data}/Roblox/Versions", "{home}/.ollama/models"]

@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# The manifest asks for administrator rights, so a test binary of this crate could not start.
 # The crate has no tests: the logic is in the other crates.
 [[bin]]
 name = "aegis-desktop"

@@ -1,9 +1,24 @@
-import { useState } from "react";
-import { fmtBytes, fmtNum } from "../i18n";
+import { useEffect, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { ipc, OpResult, Plan } from "../ipc";
+import { errorText, OpResult, OpStatus, Plan } from "../ipc";
 import { useStore, useT } from "../store";
-import { plain } from "./Analyzer";
+import { Badge, Head, plain, SAFETY_TONE, Stat, Tone, useFormat } from "../ui";
+
+const TONE: Record<OpStatus, Tone> = { Completed: "ok", PartiallyCompleted: "warn", Failed: "bad", Rejected: "off" };
+
+/** Where the user is in the cleanup: select, review, clean, result. */
+function Steps({ at }: { at: number }) {
+  const { t } = useT();
+  return (
+    <ol className="steps">
+      {t.clean.steps.map((s, i) => (
+        <li key={s} className={i < at ? "done" : i === at ? "now" : ""} aria-current={i === at ? "step" : undefined}>
+          {s}
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 /** Plan preview (simulation), explicit confirmation, progress and the real result. */
 export function CleanupPanel({ plan, onClose }: { plan: Plan | null; onClose: () => void }) {
@@ -11,42 +26,63 @@ export function CleanupPanel({ plan, onClose }: { plan: Plan | null; onClose: ()
   const c = t.clean;
   const { cleaning, cleanOps, cleanResult, cleanError, clean, clearClean, go } = useStore();
   const [ack, setAck] = useState(false);
-  const b = (n: number) => fmtBytes(n, lang);
-  const n = (x: number) => fmtNum(x, lang);
+  const { b, n } = useFormat();
   const close = () => {
     clearClean();
     onClose();
   };
 
-  if (cleaning || cleanResult || cleanError) {
+  // Esc leaves the plan. It does not stop a cleanup that runs.
+  const reviewing = !cleaning && !cleanResult && !cleanError;
+  useEffect(() => {
+    if (!reviewing) return;
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !useStore.getState().help && close();
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+
+  if (!reviewing) {
     const ops = cleanResult?.ops ?? cleanOps;
+    // One plan can hold both: some locations go to quarantine and the rest is deleted.
+    const kept = ops.filter((o) => o.quarantine);
+    const keptBytes = kept.reduce((a, o) => a + o.outcome.bytes, 0);
+    const keptFiles = kept.reduce((a, o) => a + o.outcome.files, 0);
     const moved = ops.every((o) => o.quarantine || o.status === "Rejected");
+    const both = kept.length > 0 && !moved;
     return (
-      <div className="recs">
-        <h2>{cleaning ? c.running : c.result}</h2>
+      <>
+        <Head title={cleaning ? c.running : c.result} />
+        <Steps at={cleaning ? 2 : 3} />
+        {cleaning && <progress max={plan?.ops.length || undefined} value={plan ? ops.length : undefined} aria-label={c.running} />}
         {cleanError && <p className="warn">{cleanError}</p>}
-        {cleanResult?.error && <p className="warn">{cleanResult.error}</p>}
+        {cleanResult?.error && <p className="warn">{errorText(cleanResult.error)}</p>}
         {cleanResult && (
-          <div className="card">
-            <strong>{c.status[cleanResult.status] ?? cleanResult.status}</strong>
-            <div>{(moved ? c.moved : c.deleted)(b(cleanResult.bytes), n(cleanResult.files))}</div>
-            {cleanResult.failed > 0 && <div className="warn">{c.failed(n(cleanResult.failed))}</div>}
+          <div className="stats" role="status">
+            <Stat label={c.status[cleanResult.status] ?? cleanResult.status} value={b(cleanResult.bytes - (both ? keptBytes : 0))} hint={(moved ? c.movedHint : c.deletedHint)(n(cleanResult.files - (both ? keptFiles : 0)))} tone="accent" />
+            {both && <Stat label={t.nav.quarantine} value={b(keptBytes)} hint={c.movedHint(n(keptFiles))} />}
+            <Stat label={c.stayed} value={n(cleanResult.failed)} hint={cleanResult.failed ? c.stayedHint : undefined} />
+            <Stat label={c.rejected} value={n(ops.filter((o) => o.status === "Rejected").length)} />
           </div>
         )}
+        {cleanResult && keptBytes > 0 && <p className="note">{c.spaceLater(b(keptBytes))}</p>}
         {ops.map((o) => (
           <OpRow key={o.id} o={o} />
         ))}
         {!cleaning && (
           <p>
-            <button onClick={close}>{c.done}</button>{" "}
-            {moved && ops.some((o) => o.quarantine) && (
+            <button className="primary" onClick={close}>
+              {c.done}
+            </button>{" "}
+            {kept.length > 0 && (
               <>
                 <button
                   onClick={async () => {
-                    if (!(await ask(t.history.purgeAllAsk, { kind: "warning" }))) return;
-                    for (const o of ops) if (o.quarantine) await ipc.purge(o.id).catch(() => {});
-                    useStore.getState().refreshInfo();
+                    if (!(await ask(t.quarantine.purgeAsk(n(kept.length), b(keptBytes)), { kind: "warning" }))) return;
+                    const items = kept.map((o) => ({ id: o.id, target: o.target, files: o.outcome.files, bytes: o.outcome.bytes }));
+                    useStore.getState().purge(items);
                     close();
+                    // The quarantine view shows the progress.
+                    go("quarantine");
                   }}
                 >
                   {c.purgeNow}
@@ -56,53 +92,89 @@ export function CleanupPanel({ plan, onClose }: { plan: Plan | null; onClose: ()
             <button
               onClick={() => {
                 close();
-                go("history");
+                go(moved || both ? "quarantine" : "history");
               }}
             >
-              {c.toHistory}
+              {moved || both ? c.toQuarantine : c.toHistory}
             </button>
           </p>
         )}
-      </div>
+      </>
     );
   }
 
   if (!plan) return null;
   const ready = plan.ops.filter((o) => !o.denied);
-  const total = ready.reduce((a, o) => a + o.size.allocated, 0);
+  const total = ready.reduce((a, o) => a + o.frees, 0);
   // A deletion or a tool command cannot be undone: the user must say so first.
   const del = ready.some((o) => o.method !== "quarantine");
   const viaCommand = ready.some((o) => o.method === "command");
+  const deletes = ready.some((o) => o.method === "delete");
+  const keep = plan.method === "delete" ? ready.filter((o) => o.method === "quarantine").length : 0;
+  const files = ready.reduce((a, o) => a + o.size.files, 0);
+  const denied = plan.ops.filter((o) => o.denied);
+  const gone = ready.filter((o) => o.method !== "quarantine").reduce((a, o) => a + o.frees, 0);
+  const shared = ready.reduce((a, o) => a + o.size.allocated - o.frees, 0);
   return (
-    <div className="recs">
-      <h2>{c.plan}</h2>
-      <p className="muted">{c.simulation}</p>
-      <p className={plan.method === "delete" ? "warn" : ""}>
-        {plan.method === "delete" ? c.deleteInfo : c.quarantineInfo}
-      </p>
-      {viaCommand && <p className="warn">{c.commandInfo}</p>}
-      <table className="plan">
-        <tbody>
-          {plan.ops.map((o) => (
-            <tr key={o.node} className={o.denied ? "denied" : ""}>
-              <td>
-                <strong>{o.name[lang]}</strong>
-                <div className="muted rel">{plain(o.target)}</div>
-                {o.method === "command" && (
-                  <div className="muted rel">
-                    {c.viaCommand} <code>{o.command.join(" ")}</code>
-                  </div>
-                )}
-              </td>
-              <td className="num">{o.denied ? "" : c.willFree(b(o.size.allocated), n(o.size.files))}</td>
-              <td>{o.denied ? <span className="warn">{c.deny[o.denied]}</span> : c.ready}</td>
+    <>
+      <Head title={c.plan} hint={c.simulation} />
+      <Steps at={1} />
+      <div className="stats">
+        <Stat label={c.recover} value={b(total)} hint={c.locations(n(ready.length), n(files))} tone="accent" />
+        <Stat label={c.toQ} value={b(total - gone)} hint={c.toQHint} />
+        <Stat label={c.gone} value={b(gone)} hint={gone ? c.goneHint : undefined} />
+        <Stat label={c.blocked} value={n(denied.length)} hint={denied.length ? c.blockedHint : undefined} />
+      </div>
+      <p className={deletes ? "note warn" : "note"}>{deletes ? c.deleteInfo : c.quarantineInfo}</p>
+      {deletes && keep > 0 && <p className="note">{c.keepInfo(keep)}</p>}
+      {shared > 0 && <p className="note">{c.shared(b(shared))}</p>}
+      {viaCommand && <p className="note warn">{c.commandInfo}</p>}
+      <div className="table-wrap">
+        <table className="plan" style={{ minWidth: 760 }}>
+          <thead>
+            <tr>
+              <th style={{ width: 130 }}>{t.recs.riskLabel}</th>
+              <th>{t.history.location}</th>
+              <th className="num" style={{ width: 140 }}>
+                {t.history.size}
+              </th>
+              <th style={{ width: 210 }}>{c.what}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-      <p>
-        <strong>{c.total(ready.length, b(total))}</strong>
-      </p>
+          </thead>
+          <tbody>
+            {[...ready].sort((x, y) => y.frees - x.frees).concat(denied).map((o) => (
+              <tr key={o.node} className={o.denied ? "denied" : ""}>
+                <td>
+                  <Badge tone={SAFETY_TONE[o.safety]} title={t.recs.safetyHint[o.safety]}>
+                    {t.recs.safety[o.safety]}
+                  </Badge>
+                </td>
+                <td>
+                  <strong>{o.name[lang]}</strong>
+                  <div className="muted rel">{plain(o.target)}</div>
+                </td>
+                <td className="num">
+                  {!o.denied && (
+                    <>
+                      {b(o.frees)}
+                      <div className="muted">{t.quarantine.files(n(o.size.files))}</div>
+                    </>
+                  )}
+                </td>
+                <td>
+                  {o.denied ? (
+                    <Badge tone="off">{c.deny[o.denied]}</Badge>
+                  ) : o.method === "quarantine" ? (
+                    <Badge tone="ok">{c.toQ}</Badge>
+                  ) : (
+                    <Badge tone="warn">{o.method === "command" ? o.command.join(" ") : c.gone}</Badge>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {del && (
         <p>
           <label>
@@ -110,30 +182,30 @@ export function CleanupPanel({ plan, onClose }: { plan: Plan | null; onClose: ()
           </label>
         </p>
       )}
-      <p>
-        <button disabled={ready.length === 0 || (del && !ack)} onClick={() => clean(plan.id, del && ack)}>
-          {c.confirm}
-        </button>{" "}
+      <div className="actionbar">
+        <strong>{c.total(ready.length, b(total))}</strong>
         <button onClick={close}>{c.cancel}</button>
-      </p>
-    </div>
+        <button className={del ? "danger" : "primary"} disabled={ready.length === 0 || (del && !ack)} onClick={() => clean(plan.id, del && ack)}>
+          {c.confirm}
+        </button>
+      </div>
+    </>
   );
 }
 
 function OpRow({ o }: { o: OpResult }) {
   const moved = !!o.quarantine;
-  const { t, lang } = useT();
+  const { t } = useT();
   const c = t.clean;
-  const b = (n: number) => fmtBytes(n, lang);
-  const n = (x: number) => fmtNum(x, lang);
+  const { b, n } = useFormat();
   return (
     <details className="finding">
       <summary>
-        <span className={`badge st-${o.status}`}>{c.status[o.status]}</span>
+        <Badge tone={TONE[o.status]}>{c.status[o.status]}</Badge>
+        <span className="path">{plain(o.target)}</span>
         <span className="size">
           {o.status === "Rejected" ? "" : (moved ? c.moved : c.deleted)(b(o.outcome.bytes), n(o.outcome.files))}
         </span>
-        <span className="muted path">{plain(o.target)}</span>
       </summary>
       {o.reason && <p className="warn">{c.deny[o.reason]}</p>}
       {o.error && <p className="warn">{o.error}</p>}

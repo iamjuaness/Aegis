@@ -231,3 +231,151 @@ fn mark_cleaned_updates_the_node_and_its_ancestors() {
     let r = t.node(0).unwrap();
     assert_eq!((r.files, r.logical, r.dirs), (4, 5210, 2));
 }
+
+/// Name, kind, size and totals of each entry, by path. The ids can be different.
+fn shape(t: &Tree) -> std::collections::BTreeMap<PathBuf, (u64, u64, u32, u32)> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut stack = t.roots().to_vec();
+    while let Some(i) = stack.pop() {
+        let r = t.node(i).unwrap();
+        out.insert(
+            t.path(i).unwrap(),
+            (r.logical, r.allocated, r.files, r.dirs),
+        );
+        stack.extend(t.children(i).map(|(k, _)| k));
+    }
+    out
+}
+
+fn full(root: &std::path::Path) -> Tree {
+    let mut b = TreeBuilder::default();
+    aegis_scanner::scan(
+        &[root.to_path_buf()],
+        &Default::default(),
+        &Default::default(),
+        |l| l.iter().for_each(|e| b.push(e)),
+        |_| {},
+    )
+    .unwrap();
+    b.finish()
+}
+
+fn small_disk(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("aegis-refresh-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    for p in ["a/one", "a/two/deep", "b", "gone/x"] {
+        std::fs::create_dir_all(d.join(p)).unwrap();
+    }
+    for (p, n) in [
+        ("a/one/f", 5000),
+        ("a/two/deep/g", 9000),
+        ("b/h.log", 10),
+        ("gone/x/i", 7000),
+        ("top", 3),
+    ] {
+        std::fs::write(d.join(p), vec![1u8; n]).unwrap();
+    }
+    std::fs::canonicalize(d).unwrap()
+}
+
+/// Changes of each type: grow, delete, create, replace by a folder with the same name, move.
+fn change_disk(d: &std::path::Path) {
+    use std::fs::*;
+    write(d.join("b/h.log"), vec![1u8; 50_000]).unwrap();
+    remove_dir_all(d.join("gone")).unwrap();
+    create_dir_all(d.join("new/inner")).unwrap();
+    write(d.join("new/inner/j"), vec![1u8; 12_000]).unwrap();
+    remove_file(d.join("top")).unwrap();
+    // `a/one` goes away and `a/two` takes its name.
+    remove_dir_all(d.join("a/one")).unwrap();
+    rename(d.join("a/two"), d.join("a/one")).unwrap();
+    write(d.join("a/one/deep/k"), vec![1u8; 100]).unwrap();
+}
+
+fn check_refresh(t: &mut Tree, root: &std::path::Path, ch: &[aegis_scanner::Changed]) {
+    let s = t.refresh(ch, &Default::default(), &Default::default(), |_| {});
+    let want = full(root);
+    assert_eq!(shape(t), shape(&want));
+    let r = want.node(want.roots()[0]).unwrap();
+    assert_eq!(s.metrics.files, r.files as u64);
+    assert_eq!(s.metrics.dirs, r.dirs as u64 + 1);
+    assert_eq!(s.metrics.logical_bytes, r.logical);
+}
+
+#[test]
+fn refresh_gives_the_same_tree_as_a_complete_scan() {
+    let d = small_disk("list");
+    let mut t = full(&d);
+    let b = t.find(&d.join("b")).unwrap().0;
+    change_disk(&d);
+    let c = |p: &str, whole| aegis_scanner::Changed {
+        path: if p.is_empty() { d.clone() } else { d.join(p) },
+        whole,
+    };
+    let ch = [
+        c("", false),
+        c("b", false),
+        c("new", true),
+        c("new/inner", true),
+        c("a", false),
+        c("a/one", true),
+        c("a/one/deep", false),
+    ];
+    check_refresh(&mut t, &d, &ch);
+    // An entry that stays keeps its id: the views do not lose their position.
+    assert_eq!(t.find(&d.join("b")), Some((b, true)));
+    // Again, after a cleanup that left something in a folder.
+    t.mark_cleaned(b, 1, 5, 4096);
+    std::fs::write(d.join("b/late"), "x").unwrap();
+    check_refresh(&mut t, &d, &[c("b", false)]);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// The real journal of the volume. Without one (Linux, FAT) there is nothing to test.
+#[test]
+fn the_journal_finds_each_change() {
+    let d = small_disk("journal");
+    let Some(m) = aegis_scanner::mark(&d) else {
+        eprintln!("skipped: the volume of the temp folder has no journal");
+        return;
+    };
+    let mut t = full(&d);
+    change_disk(&d);
+    let ch = aegis_scanner::changes(&m).unwrap();
+    check_refresh(&mut t, &d, &ch);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn filters_and_sorts_by_date() {
+    let mut b = TreeBuilder::default();
+    b.push(&e(0, None, "/r", EntryKind::Dir, 0));
+    for (id, name, modified) in [(1, "/r/old", 100), (2, "/r/new", 900), (3, "/r/none", 0)] {
+        b.push(&Entry {
+            modified,
+            ..e(id, Some(0), name, EntryKind::File, 10)
+        });
+    }
+    let t = b.finish();
+    let names = |x: &Query| -> Vec<String> {
+        let p = t.query(x).unwrap();
+        p.rows.into_iter().map(|r| r.name).collect()
+    };
+    let to = |modified_to| Query {
+        modified_to,
+        ..q(0)
+    };
+    assert_eq!(names(&to(100)), ["old"]);
+    assert_eq!(
+        names(&Query {
+            modified_from: 101,
+            ..q(0)
+        }),
+        ["new"]
+    );
+    let by_date = Query {
+        sort: Some(SortKey::Modified),
+        ..q(0)
+    };
+    assert_eq!(names(&by_date), ["new", "old", "none"]);
+}

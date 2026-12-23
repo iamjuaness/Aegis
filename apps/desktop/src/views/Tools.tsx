@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { fmtBytes, fmtNum } from "../i18n";
 import { Duplicates, ipc, SystemStatus, ToolsStatus } from "../ipc";
 import { useStore, useT } from "../store";
-import { plain } from "./Analyzer";
+import { Head, plain } from "../ui";
 
 const MB = 1024 * 1024;
 const MIN_SIZES = [1, 10, 100, 1024];
@@ -40,8 +40,7 @@ export function Tools() {
 
   return (
     <>
-      <h2>{s.title}</h2>
-      <p className="muted">{s.hint}</p>
+      <Head title={s.title} hint={s.hint} />
       <p>
         <button onClick={load} disabled={busy !== ""}>
           {s.refresh}
@@ -119,12 +118,13 @@ function SystemCard({ disabled }: { disabled: boolean }) {
     if (!(await ask(s.sysRestartAsk, { kind: "warning" }))) return;
     ipc.restartElevated().catch((e) => setMsg(String(e)));
   };
-  const clean = async (id: string, name: string) => {
-    if (!(await ask(s.sysAsk(name), { kind: "warning" }))) return;
+  const clean = async (id: string, name: string, tool: boolean) => {
+    if (!(await ask(tool ? s.sysToolAsk : s.sysAsk(name), { kind: "warning" }))) return;
     setBusy(id);
+    setMsg(tool ? s.sysToolRunning : "");
     try {
       const o = await ipc.systemClean(id);
-      setMsg(s.sysDone(b(o.bytes), n(o.files), n(o.failed)));
+      setMsg(tool ? s.sysToolDone(b(o.bytes)) : s.sysDone(b(o.bytes), n(o.files), n(o.failed)));
     } catch (e) {
       setMsg(String(e));
     }
@@ -151,14 +151,14 @@ function SystemCard({ disabled }: { disabled: boolean }) {
           <div style={{ flex: 1, minWidth: 0 }}>
             <strong>{lang === "es" ? it.es : it.en}</strong>{" "}
             <span className="muted">
-              {it.present ? `${b(it.bytes)} · ${n(it.files)}` : s.sysMissing}
+              {!it.present ? s.sysMissing : it.tool ? s.sysToolSize : `${b(it.bytes)} · ${n(it.files)}`}
             </span>
             <div className="muted">{lang === "es" ? it.info_es : it.info_en}</div>
             <div className="muted rel">{plain(it.path)}</div>
           </div>
           <button
-            disabled={!st.elevated || !it.present || it.files === 0 || disabled || busy !== ""}
-            onClick={() => clean(it.id, lang === "es" ? it.es : it.en)}
+            disabled={!st.elevated || !it.present || (it.files === 0 && !it.tool) || disabled || busy !== ""}
+            onClick={() => clean(it.id, lang === "es" ? it.es : it.en, it.tool)}
           >
             {s.sysClean}
           </button>
@@ -185,7 +185,7 @@ function DuplicatesCard() {
     try {
       setRes(await ipc.findDuplicates(min * MB));
     } catch (e) {
-      setErr(String(e).includes("no scan results") ? s.dupsNeedScan : String(e));
+      setErr(String(e));
     }
     setRunning(false);
   };

@@ -25,7 +25,7 @@ Most cleaners guess. Aegis does not delete anything that a rule does not explain
 
 - **Fast.** A scan of a whole NTFS volume reads the master file table (MFT). `C:\` with 3.5 million entries takes **8 seconds**. A folder-by-folder walk of the same disk takes 38 seconds.
 - **Explained.** Each recommendation shows the reason, the evidence (the rule, the installed application, the idle time) and the exact path.
-- **Reversible.** The default method is **quarantine**. Aegis moves the item to its own folder. You restore it from History, or purge it later.
+- **Reversible.** The default method is **quarantine**. Aegis moves the item to its own folder. You restore it from **Quarantine**, or delete it later.
 - **Local.** No account, no cloud, no telemetry. Your data stays on your computer in a SQLite database.
 - **Deep.** Aegis also finds what a catalog cannot list: a 25 GB `target` folder, forgotten `node_modules`, old installers in Downloads, large files that nobody opened for a year.
 
@@ -34,13 +34,17 @@ Most cleaners guess. Aegis does not delete anything that a rule does not explain
 | | |
 |---|---|
 | **Scan** | Treemap, folder tree, file list and file types. Search, filters and sorting. A scan never follows links or junctions. |
-| **Recommendations** | 72 rules for browsers, chat and music apps, editors, package managers, Steam, Docker, and Windows and Linux system caches. Each item has a safety class: Safe, Conditional, Review or Protected. |
-| **Project cleanup** | Build and dependency folders next to a project file (`target`, `node_modules`, `.venv`, `dist`, `bin/obj`, `.gradle` and more), with the days since the last change. |
+| **Cleanup** | 81 rules for browsers, chat and music apps, editors, package managers, Steam, Docker, and Windows and Linux system caches. Each item has a safety class: Safe, Conditional, Review or Protected. |
+| **Project cleanup** | Build and dependency folders next to a project file (`target`, `node_modules`, `.venv`, `dist`, `bin/obj`, `.gradle` and more), with the days since the last change. Group the list by project to clean one project. |
 | **Downloads and old files** | Items in Downloads that nobody changed for 60 days. Large files (100 MB or more) idle for 180 days. The old files are never selected for you. |
-| **Deep clean (Windows)** | Windows Update cache, Delivery Optimization cache, system temp, error reports, component logs and crash dumps. A fixed list of six folders. |
+| **Application caches (Windows)** | Web caches, crash reports and update installers of any Chromium, Electron or WebView2 application in `AppData`. Aegis checks the contents of the folder, not only its name. |
+| **Applications (Windows)** | The installed programs with their version, size and data folders. Start the uninstaller of a program, or remove its data. Aegis also finds possible data of removed programs. |
+| **Deep clean (Windows)** | Windows Update cache, Delivery Optimization cache, system temp, error reports, logs and crash dumps. A fixed list of 13 locations. DISM, the tool of Windows, removes the replaced components of WinSxS. |
+| **Quarantine and history** | Restore or delete each quarantine. The history shows who started each operation, the rule, the result and the errors. |
 | **Tools** | Empty the Recycle Bin. Prune the Docker build cache. Find duplicate files (read-only). |
-| **Insights** | Every full scan saves a snapshot. Compare snapshots, follow a folder over time, get alerts for growth, low space and a volume that fills up. |
-| **Scheduled cleanup** | Optional. Runs only the Safe, low-risk rules that you enabled, always to quarantine, only while Aegis is open. |
+| **Cleanup profiles** | Careful, Balanced or Advanced. A profile changes only what Aegis selects for you, never the checks. |
+| **Trends** | Every full scan saves a snapshot. See which folders and large files grew in a period, follow a folder over time, get alerts for growth, low space and a volume that fills up. |
+| **Schedule** | Optional. Scans, and runs only the Safe, low-risk rules that you enabled, always to quarantine. On Windows it can also run when Aegis is closed. |
 | **Updates** | Automatic, with stable, beta and alpha channels. Updates are signed. |
 | **Interface** | Dark and light themes. English and Spanish. |
 
@@ -63,8 +67,10 @@ Aegis is built so that a mistake cannot become data loss.
 2. **Two checks.** Aegis validates each operation when it makes the plan and again just before it runs. The second check compares the identity of the folder with the plan.
 3. **A hard guard** that no rule can override. The target must be strictly below your home folder, outside the data of Aegis, and without `.` or `..` segments. Protected system locations are never cleaned.
 4. **No links.** A path with a symbolic link, a junction or a reparse point is denied.
-5. **Log first.** Aegis writes each operation to the database before it changes a file. It recovers an interrupted operation at the next start.
-6. **Explicit confirmation** for anything that cannot be undone.
+5. **Log first.** Aegis writes each operation to the database before it changes a file. It recovers or completes an interrupted operation at the next start.
+6. **Folders stay open.** Aegis holds each folder open while it works in it. Another program cannot replace the folder with a link.
+7. **Integrity.** A quarantine has a fingerprint. If its files changed, Aegis asks you before it restores them.
+8. **Explicit confirmation** for anything that cannot be undone.
 
 Read the full list in the [security model](docs/security/model.md).
 
@@ -77,7 +83,7 @@ Download the latest build from the [Releases](https://github.com/iamjuaness/aegi
 | Windows | `Aegis_<version>_x64-setup.exe` (installer) or `Aegis_<version>_portable_x64.zip` |
 | Linux | `.AppImage`, `.deb` or `.rpm` |
 
-On Windows, Aegis always runs as administrator. Windows asks you to confirm each time it starts. Aegis needs this right to read the MFT and to clean the Windows system folders.
+On Windows, Aegis runs as a normal user. Two functions need administrator rights: the fast scan of a whole NTFS volume (it reads the MFT) and the deep clean of the Windows system folders. **Storage** and **Tools** have a button that starts Aegis again as administrator.
 
 ## Speed
 
@@ -98,7 +104,7 @@ You need Rust (stable), Node.js 20 or later and pnpm. On Linux, you also need th
 git clone https://github.com/iamjuaness/aegis.git
 cd aegis/apps/desktop
 pnpm install
-pnpm tauri dev      # on Windows, use a terminal that runs as administrator
+pnpm tauri dev
 ```
 
 Check the whole project:

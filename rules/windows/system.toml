@@ -56,3 +56,19 @@ locations = [
 ]
 examples = ["{system_drive}/pagefile.sys", "{system_drive}/$Recycle.Bin/S-1-5-21"]
 counter_examples = ["{system_drive}/data.sys"]
+
+[[rule]]
+id = "win.system.installer-cache"
+version = 1
+provider = "windows-system"
+os = "windows"
+kind = "protected"
+safety = "Protected"
+risk = "high"
+method = "none"
+confidence = 100
+name = { en = "Installers of your programs", es = "Instaladores de tus programas" }
+reason = { en = "Windows needs these packages to repair, update or uninstall your programs. It looks like a cache, but Windows cannot create it again.", es = "Windows necesita estos paquetes para reparar, actualizar o desinstalar tus programas. Parece una caché, pero Windows no puede crearla de nuevo." }
+locations = ["{program_data}/Package Cache", "{local_app_data}/Package Cache"]
+examples = ["{program_data}/Package Cache/x", "{local_app_data}/Package Cache/x"]
+counter_examples = ["{local_app_data}/Other"]

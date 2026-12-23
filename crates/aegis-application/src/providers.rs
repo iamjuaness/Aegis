@@ -1,7 +1,9 @@
 //! Cleanups of Stage 5 that are not a folder of the scan: the trash of the OS and the build
 //! cache of Docker. Each one is written in the cleanup log before it starts, like the
 //! operations of a plan, so the History shows it.
+use crate::error::{AppError, Result};
 use aegis_cleaner::Outcome;
+use aegis_core::{OpStatus, PlanStatus};
 use aegis_providers::{docker, system, trash};
 use aegis_storage::{OperationEnd, Storage};
 use std::sync::Mutex;
@@ -19,22 +21,30 @@ fn logged(
     rule: &str,
     target: &str,
     method: &str,
-    f: impl FnOnce() -> Result<Outcome, String>,
-) -> Result<Outcome, String> {
+    f: impl FnOnce() -> Result<Outcome>,
+) -> Result<Outcome> {
     let id = {
         let db = lock(db);
-        let plan = db.create_plan(method).map_err(|e| e.to_string())?;
-        let _ = db.set_plan_status(plan, "Executing", false);
-        let id = db
-            .start_operation(plan, rule, 1, target, method)
-            .map_err(|e| e.to_string())?;
+        let plan = db.create_plan(method)?;
+        let _ = db.set_plan_status(plan, PlanStatus::Executing, false);
+        let id = db.start_operation(plan, rule, 1, target, method, "user")?;
         (plan, id)
     };
     let res = f();
-    let (status, reason, out) = match &res {
-        Ok(o) if o.failed == 0 => ("Completed", None, o.clone()),
-        Ok(o) => ("PartiallyCompleted", None, o.clone()),
-        Err(e) => ("Failed", Some(e.clone()), Outcome::default()),
+    let (plan, status, reason, out) = match &res {
+        Ok(o) if o.failed == 0 => (PlanStatus::Completed, OpStatus::Completed, None, o.clone()),
+        Ok(o) => (
+            PlanStatus::PartiallyCompleted,
+            OpStatus::PartiallyCompleted,
+            None,
+            o.clone(),
+        ),
+        Err(e) => (
+            PlanStatus::Failed,
+            OpStatus::Failed,
+            Some(e.to_string()),
+            Outcome::default(),
+        ),
     };
     let db = lock(db);
     let errors = serde_json::to_string(&out.errors).ok();
@@ -49,11 +59,12 @@ fn logged(
             errors: errors.as_deref(),
         },
     );
-    let _ = db.set_plan_status(id.0, status, true);
+    let _ = db.set_plan_status(id.0, plan, true);
     let _ = db.audit(
+        "user",
         method,
         target,
-        &format!("{status} {}", reason.unwrap_or_default()),
+        &format!("{status:?} {}", reason.unwrap_or_default()),
     );
     res
 }
@@ -69,27 +80,27 @@ fn trash_target() -> String {
 }
 
 /// Empties the trash of the OS. The caller asks the user first: this cannot be undone.
-pub fn empty_trash(db: &Mutex<Storage>) -> Result<Outcome, String> {
+pub fn empty_trash(db: &Mutex<Storage>) -> Result<Outcome> {
     logged(db, TRASH_RULE, &trash_target(), "delete", || {
-        trash::empty().map_err(|e| e.to_string())
+        Ok(trash::empty()?)
     })
 }
 
 /// Deletes the contents of one Windows system folder. The caller asks the user first: this
 /// cannot be undone, and it needs administrator rights.
-pub fn clean_system(db: &Mutex<Storage>, id: &str) -> Result<Outcome, String> {
+pub fn clean_system(db: &Mutex<Storage>, id: &str) -> Result<Outcome> {
     logged(db, &format!("provider.system.{id}"), id, "delete", || {
-        system::clean(id).map_err(|e| e.to_string())
+        Ok(system::clean(id)?)
     })
 }
 
 /// Removes the build cache of Docker with the Docker CLI.
-pub fn prune_docker(db: &Mutex<Storage>) -> Result<Outcome, String> {
+pub fn prune_docker(db: &Mutex<Storage>) -> Result<Outcome> {
     logged(db, DOCKER_RULE, "Docker build cache", "command", || {
         let before = docker::status().build_cache.unwrap_or(0);
-        let run = docker::prune().map_err(|e| e.to_string())?;
+        let run = docker::prune()?;
         if !run.success {
-            return Err(format!("{}: {}", run.command, run.output));
+            return Err(AppError::Tool(format!("{}: {}", run.command, run.output)));
         }
         let after = docker::status().build_cache.unwrap_or(0);
         Ok(Outcome {
@@ -114,12 +125,14 @@ mod tests {
             })
         });
         assert_eq!(ok.unwrap().files, 2);
-        let bad = logged(&db, DOCKER_RULE, "d", "command", || Err("no daemon".into()));
+        let bad = logged(&db, DOCKER_RULE, "d", "command", || {
+            Err(AppError::Tool("no daemon".into()))
+        });
         assert!(bad.is_err());
         let log = lock(&db).operations(10).unwrap();
         assert_eq!(log.len(), 2);
-        assert_eq!((log[1].status.as_str(), log[1].files), ("Completed", 2));
-        assert_eq!(log[0].status, "Failed");
+        assert_eq!((log[1].status, log[1].files), (OpStatus::Completed, 2));
+        assert_eq!(log[0].status, OpStatus::Failed);
         assert_eq!(log[0].reason.as_deref(), Some("no daemon"));
     }
 }

@@ -3,10 +3,10 @@ resolver = "2"
 members = ["crates/*", "apps/desktop/src-tauri"]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 license = "MIT"
-rust-version = "1.80"
+rust-version = "1.89"
 
 [workspace.dependencies]
 thiserror = "2"
@@ -21,7 +21,7 @@ aegis-rules = { path = "crates/aegis-rules" }
 aegis-cleaner = { path = "crates/aegis-cleaner" }
 aegis-application = { path = "crates/aegis-application" }
 aegis-providers = { path = "crates/aegis-providers" }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 
 [profile.release]
 lto = true

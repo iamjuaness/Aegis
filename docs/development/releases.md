@@ -24,5 +24,5 @@ Genera: instalador NSIS + zip portable (Windows), AppImage + deb + rpm (Linux), 
 3. Repo debe llamarse como la constante `REPO` en `apps/desktop/src-tauri/src/main.rs`.
 
 ## Auto-actualizacion
-Al abrir, la app llama `check_update(canal)`. El canal por defecto sale de la version instalada y se puede cambiar en la UI. Si hay version nueva ofrece "Instalar y reiniciar" (descarga, verifica firma, instala, reinicia).
+Al abrir, la app llama `check_update(canal)`. El canal por defecto sale de la version instalada y se puede cambiar en la UI. Si hay version nueva, la app la instala sola: descarga, verifica la firma, instala y reinicia. El ajuste `update_tried` guarda la version antes de instalar. Si el instalador falla, la app no repite esa version al abrir: el usuario la instala desde Configuracion.
 La clave privada NO esta en el repo; perderla impide actualizar las instalaciones existentes.

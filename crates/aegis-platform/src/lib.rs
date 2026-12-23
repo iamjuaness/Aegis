@@ -3,6 +3,9 @@ use aegis_core::{AegisError, FileIdentity};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
+mod pin;
+pub use pin::{rename_new, Pin};
+
 #[derive(Debug, Clone, Serialize)]
 pub struct VolumeInfo {
     pub name: String,
@@ -63,10 +66,9 @@ impl Platform for NativePlatform {
 
     #[cfg(windows)]
     fn file_identity(&self, path: &Path) -> Result<FileIdentity, AegisError> {
-        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::Storage::FileSystem::{
-            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
-            FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
         };
         // BACKUP_SEMANTICS permite abrir directorios; OPEN_REPARSE_POINT no sigue enlaces.
         let f = std::fs::OpenOptions::new()
@@ -74,15 +76,7 @@ impl Platform for NativePlatform {
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(path)
             .map_err(io)?;
-        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-        // SAFETY: el handle es valido mientras `f` viva y `info` es un buffer del tamano correcto.
-        if unsafe { GetFileInformationByHandle(f.as_raw_handle() as _, &mut info) } == 0 {
-            return Err(io(std::io::Error::last_os_error()));
-        }
-        Ok(FileIdentity {
-            volume: info.dwVolumeSerialNumber as u64,
-            file_id: ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64,
-        })
+        pin::identity_of(&f).map_err(io)
     }
 
     // shortcut: solo el atributo read-only, sin ACL/permisos por usuario; ampliar en Etapa 1 si el scanner lo necesita.
@@ -166,6 +160,38 @@ pub fn is_link_like(md: &std::fs::Metadata) -> bool {
 #[cfg(unix)]
 pub fn is_link_like(md: &std::fs::Metadata) -> bool {
     md.file_type().is_symlink()
+}
+
+/// The identity of a file on its volume, and how many names (hard links) it has. It does not
+/// read the contents.
+#[cfg(unix)]
+pub fn link_count(path: &Path) -> std::io::Result<(u64, u32)> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::symlink_metadata(path)?;
+    Ok((m.ino(), m.nlink() as u32))
+}
+
+#[cfg(windows)]
+pub fn link_count(path: &Path) -> std::io::Result<(u64, u32)> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES,
+    };
+    let f = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    // SAFETY: the struct holds only numbers, so zeros are a valid value.
+    let mut i: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle belongs to `f` and `i` is valid for writes.
+    if unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut i) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok((
+        (i.nFileIndexHigh as u64) << 32 | i.nFileIndexLow as u64,
+        i.nNumberOfLinks,
+    ))
 }
 
 /// Bytes realmente ocupados en disco por un archivo (distinto del tamano logico).

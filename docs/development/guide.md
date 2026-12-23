@@ -8,9 +8,11 @@
 cd apps/desktop && pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
-On Windows, Aegis always runs as administrator. Start `pnpm tauri dev` from a terminal that runs as administrator. Without it, Windows refuses to start the app (error 740). The desktop crate has no test binary for the same reason.
+On Windows, Aegis runs as a normal user. To test the MFT scan or the deep clean, start `pnpm tauri dev` from a terminal that runs as administrator.
 
 ## Structure
+The contracts between the crates are in [crates.md](../architecture/crates.md).
+
 | Crate | Task |
 |-------|------|
 | `aegis-core` | Shared types: safety classes, identities, errors. |
@@ -20,7 +22,7 @@ On Windows, Aegis always runs as administrator. Start `pnpm tauri dev` from a te
 | `aegis-analyzer` | The tree of a scan, queries and treemap data. |
 | `aegis-rules` | The versioned rule catalog (TOML in `rules/`). |
 | `aegis-cleaner` | Quarantine, restore and deletion. |
-| `aegis-providers` | Trash, Docker and duplicates. |
+| `aegis-providers` | Trash, Docker, duplicates, installed programs and the task of Windows. |
 | `aegis-storage` | SQLite and migrations. |
 | `aegis-application` | The use cases that join the crates. |
 | `apps/desktop` | Tauri 2 shell and React UI. |
@@ -61,10 +63,38 @@ A scan of a whole NTFS volume reads the master file table (MFT) in blocks of 8 M
 - Run `cargo run --release -p aegis-scanner --example bench -- C:\ 8 walk` to force the walk. Without `walk` the example uses the MFT when the terminal runs as administrator.
 - A scan of a folder (not a whole volume) still walks the folders.
 
+### Memory and second scan
+Measured on Windows 11 without administrator rights, with the release build:
+```
+cargo run --release -p aegis-application --example scan_bench -- C:\Users
+cargo run --release -p aegis-analyzer --example refresh_bench -- C:\Users
+```
+- The tree needs about 70 bytes for each entry (2.2 million entries, peak 149 MB). Before, it needed about 152 bytes (3.2 million entries of `C:\`, peak 486 MB).
+- The first scan of `C:\Users` took 32 seconds. 4 seconds of them are the check of the hard links.
+- The second scan took 0.14 seconds. Six folders had changed.
+- The check found that 1.2 GB of 34.7 GB would stay on the disk after a cleanup.
+
+A second scan reads the NTFS change journal (USN). It is complete when the journal is new or does not hold all the changes, or when more than 50,000 folders changed. The log then tells why.
+
+## Installed programs
+This command lists the programs of the computer, their data and the possible data of removed programs. It only reads.
+```
+cargo run --release -p aegis-application --example apps_list -- C:\Users\<name>\AppData
+```
+Run it after each change to the match of names in `aegis-providers/src/apps.rs`. A folder of an installed program in the last list is an error. Add a test for it.
+
+## Runs without a window
+`aegis-desktop --scheduled` does one scheduled run and closes. It does nothing when no run is due or when Aegis is open. It uses the real data of the user, so do not start it only to test. The test `a_run_without_rules_only_scans` covers the run.
+
+`apps/desktop/src-tauri/installer.nsh` removes the task of Windows when the user uninstalls Aegis. Use the same task name in it and in `aegis-providers/src/task.rs`.
+
+## Dependency audit
+The workflow `audit.yml` runs `cargo audit` and `pnpm audit` each Monday, and for a pull request that changes a lock file.
+
 ## README demo
 `apps/desktop/demo.html` runs the real interface with a fake backend (`apps/desktop/demo/mock.ts`). The data is an example. It does not ship in the application.
 1. Run `pnpm dev` in `apps/desktop`.
-2. Open `http://localhost:1420/demo.html?step=recs`. The steps are `dashboard`, `scanning`, `scanned`, `recs`, `plan`, `done`, `tools` and `insights`. Add `&theme=light` for the light theme.
+2. Open `http://localhost:1420/demo.html?step=recs`. The steps are `dashboard`, `scanning`, `scanned`, `recs`, `plan`, `done`, `tools`, `insights` and `apps`. Add `&theme=light` for the light theme.
 3. Save a 1280x800 screenshot of each step, for example with `chrome --headless=new --window-size=1280,800 --virtual-time-budget=9000 --screenshot=recs.png <url>`.
 4. Run `python scripts/make-demo-gif.py <folder with the screenshots>`. It writes `docs/images`.
 
