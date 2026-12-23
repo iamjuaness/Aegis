@@ -1,0 +1,27 @@
+# Looks for known security problems in the dependencies. It is not a part of the CI workflow: a
+# new advisory must not block the tests of a change that has no relation with it.
+name: Audit
+on:
+  pull_request:
+    paths: [Cargo.lock, apps/desktop/pnpm-lock.yaml, .github/workflows/audit.yml]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-audit }
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - run: cargo audit
+      - name: pnpm audit
+        if: always()
+        run: pnpm audit
+        working-directory: apps/desktop
