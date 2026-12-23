@@ -275,6 +275,7 @@ pub fn needed(name: &str) -> bool {
 }
 
 /// Parts of Windows that the store delivers. Without them, Windows cannot install programs.
+#[cfg(windows)]
 const STORE_KEEP: &[&str] = &[
     "Microsoft.DesktopAppInstaller",
     "Microsoft.SecHealthUI",
@@ -284,6 +285,7 @@ const STORE_KEEP: &[&str] = &[
 
 /// Splits the uninstall command of the registry in program and arguments. The path can have
 /// spaces and no quotes. `is_file` says if a program exists.
+#[cfg(any(windows, test))]
 fn split(cmd: &str, is_file: impl Fn(&Path) -> bool) -> Option<(PathBuf, String)> {
     let cmd = cmd.trim();
     let (exe, args) = if let Some(rest) = cmd.strip_prefix('"') {

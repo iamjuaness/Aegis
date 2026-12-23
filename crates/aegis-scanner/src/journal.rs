@@ -24,12 +24,15 @@ pub struct Changed {
     pub whole: bool,
 }
 
+#[cfg(any(windows, test))]
 const DIRECTORY: u32 = 0x10;
 /// Create, rename (new name), change of a link.
+#[cfg(any(windows, test))]
 const NEW: u32 = 0x100 | 0x2000 | 0x10_0000;
 
 /// Reads the records of one block of the journal: (record number, whole). False when a record
 /// has a format that Aegis does not know.
+#[cfg(any(windows, test))]
 fn records(mut b: &[u8], out: &mut std::collections::HashMap<u64, bool>) -> bool {
     let u32_at = |b: &[u8], o: usize| Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?));
     let u64_at = |b: &[u8], o: usize| Some(u64::from_le_bytes(b.get(o..o + 8)?.try_into().ok()?));

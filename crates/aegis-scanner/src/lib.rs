@@ -396,7 +396,8 @@ pub fn scan(
     opts: &ScanOptions,
     cancel: &AtomicBool,
     mut on_batch: impl FnMut(Vec<Entry>),
-    mut on_progress: impl FnMut(&Metrics),
+    // Only the MFT scan of Windows lends it.
+    #[cfg_attr(not(windows), allow(unused_mut))] mut on_progress: impl FnMut(&Metrics),
 ) -> Result<ScanSummary, AegisError> {
     let roots = validate_roots(roots)?;
     #[allow(unused_mut)]
